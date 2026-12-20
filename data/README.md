@@ -41,6 +41,12 @@ merely look suspicious were kept: removing them costs stability, measured at
 - **The malicious rows are unnamed.** Their `indicator` column reads `0` because
   they were collected before that column existed. You can audit the benign half
   domain by domain; you cannot audit the malicious half at all.
+- **Malicious rows hold a shape benign rows rarely have.** 84 of them have no
+  nameservers at the name itself, which is how a host below its zone apex, a
+  domain that no longer resolved when collected, or a failed lookup looks. Only
+  7 benign rows do, since every benign row is a registrable domain. A model
+  trained here scores that shape rather than the domain, so the scorer never
+  lets it score a name with no nameservers, and feed evidence decides instead.
 - **383 rows is small.** VirusTotal's free tier caps the day at 500 lookups,
   which is the binding constraint on growing it.
 - **Benign labels are one analyst's judgement**, not an authority's.

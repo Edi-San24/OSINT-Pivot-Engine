@@ -139,11 +139,13 @@ Every investigation ends with a score and a HIGH / MEDIUM / LOW label. Here is w
 
 | label | domains | what to do |
 |---|---|---|
-| **HIGH** | 89% were malicious | Act on it. |
-| **MEDIUM** | 43% | The tool is unsure. Look yourself. |
+| **HIGH** | 85% were malicious | Act on it. |
+| **MEDIUM** | 32% | The tool is unsure. Look yourself. |
 | **LOW** | 20% | Nothing alarming found. **Not the same as safe.** |
 
-Read that as "out of every 100 domains this tool called HIGH, 89 really were malicious."
+Read that as "out of every 100 domains this tool called HIGH, 85 really were malicious."
+
+The model only scores a domain with nameservers of its own. A subdomain, or a domain that no longer resolves, is scored from feed evidence like an address, because the training set holds that shape almost only on the malicious side.
 
 **Addresses, hashes, threat groups and malware families** are scored from evidence instead, not by a model. The score tells you how much corroboration exists and from where, and the output names which sources answered. A source with nothing to report leaves the score alone rather than voting the indicator innocent.
 
@@ -170,7 +172,7 @@ Evidence scores combine by noisy-OR rather than by averaging, so each source can
 
 The domain model reads registration age, nameserver count, MX presence, passive DNS record count and OTX pulse count. It deliberately excludes the VirusTotal columns. Those are three views of one number, and on their own they score AUC 0.96, so a model leaning on them just repeats what VirusTotal already told you and inherits its blind spots too.
 
-Cross-validated ROC-AUC is 0.86 ± 0.04 on 383 labelled domains. The band percentages above are out-of-fold across eight resampled 5-fold splits.
+Cross-validated ROC-AUC is 0.86 ± 0.04 on 383 labelled domains, and 0.80 on the 292 with nameservers of their own, which are the only ones the model scores. The band percentages above are out-of-fold on those 292, across eight resampled 5-fold splits.
 
 `confidence_score` ranks, it does not calibrate: 0.67 is not "67% likely malicious". Proper calibration was attempted and abandoned. Platt scaling made the calibration error worse, isotonic gained almost nothing and cost accuracy, and at 383 rows both were fitting noise. Publishing the measured band rate is more honest than a transformed number that looks more precise than the data supports.
 

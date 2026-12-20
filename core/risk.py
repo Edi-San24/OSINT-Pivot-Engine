@@ -28,9 +28,10 @@ NON_INFRASTRUCTURE_TYPES = {
 # scorer started reporting them, and the ML path's own default.
 DEFAULT_THRESHOLDS = (0.7, 0.4)
 
-# What each band was measured to mean for the domain model, out-of-fold across
-# eight resampled 5-fold splits of the published training set: HIGH 89.4% +/-
-# 1.0, MEDIUM 41.3% +/- 5.4, LOW 20.1% +/- 1.1 actually malicious.
+# What each band was measured to mean for the domain model on the domains it
+# scores, those with nameservers of their own, out-of-fold across eight
+# resampled 5-fold splits of the published training set: HIGH 85.0% +/- 2.9,
+# MEDIUM 31.6% +/- 5.7, LOW 20.3% +/- 1.1 actually malicious.
 #
 # LOW is the one to read carefully. One in five indicators scored LOW is
 # malicious, and no threshold repairs that — even below 0.10 the rate is still
@@ -43,21 +44,23 @@ DEFAULT_THRESHOLDS = (0.7, 0.4)
 # of AUC; at 383 rows both are fitting noise. Reporting the measured rate is
 # honest where a transformed probability would not be.
 #
-# These rates are conditional on a near 50/50 training distribution. The base
-# rate of domains an analyst actually investigates differs, so read them as the
-# model's discrimination, not as a population probability.
-DOMAIN_BAND_PRECISION = {"HIGH": 0.89, "MEDIUM": 0.41, "LOW": 0.20}
+# These rates are conditional on the training distribution, 37% malicious among
+# the domains the model scores. MEDIUM sits below that, so it marks the model as
+# unsure rather than leaning malicious. The base rate of domains an analyst
+# actually investigates differs, so read them as the model's discrimination, not
+# as a population probability.
+DOMAIN_BAND_PRECISION = {"HIGH": 0.85, "MEDIUM": 0.32, "LOW": 0.20}
 
 # Retired with the IP model it described. Addresses are scored from evidence by
 # ConfidenceScorer.score_ip, not by a model, so there is no band to measure.
 #
 # The measurement is kept in the commit history rather than here: HIGH 0.94,
 # MEDIUM 0.71, LOW 0.29 against a 74.3% base rate, which is 1.26x lift on HIGH
-# where the domain model reaches 1.77x. Those numbers were honest and the model
+# where the domain model reaches 2.28x. Those numbers were honest and the model
 # behind them was not — its benign class was built by resolving domains, so it
 # had learned to tell a mature multi-service host from a minimal one.
 
-BASE_RATES = {"domain": 0.504}
+BASE_RATES = {"domain": 0.373}
 
 
 # How recently a name must have resolved to an address to count as a current

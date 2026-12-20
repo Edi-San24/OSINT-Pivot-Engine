@@ -68,6 +68,11 @@ KNOWN_LIMITATIONS = {
         "Its infrastructure is benign and the maliciousness is in served content, which "
         "no feature here observes, so its MEDIUM rests on hosting shape alone."
     ),
+    "briansclub.cm": (
+        "Carding marketplace with no VirusTotal detection and no feed listing. Its fixture "
+        "holds no live DNS, so the model abstains, and with nameservers present the model "
+        "reads its shape as LOW. Nothing here detects it."
+    ),
 }
 
 # Scores recorded from the model this test was written against. The bound is
@@ -76,8 +81,8 @@ KNOWN_LIMITATIONS = {
 BASELINE = {
     "eversxcellence.co.za": 0.511,
     "thekinsmenservers.com": 0.615,
-    "briansclub.cm": 0.963,
-    "shhsift.click": 0.953,
+    "briansclub.cm": 0.0,
+    "shhsift.click": 0.333,
     "93.123.39.37": 0.283,
 }
 DRIFT_TOLERANCE = 0.20
@@ -567,6 +572,59 @@ def check_wildcard_probe_off_by_default() -> None:
     check(feature(enabled) == 1, "a probed wildcard zone reads as one")
     check(feature({"wildcard": {"checked": True, "is_wildcard": False}}) == 0,
           "a probed zone without a wildcard reads as zero")
+
+
+def check_model_abstains_without_nameservers() -> None:
+    """
+    A domain with no nameservers of its own is scored from feed evidence, never
+    by the model. A stub stands in for the model, so this runs without one.
+    """
+    print("\n-- the domain model abstains on a name with no nameservers of its own --")
+    from core.risk import DOMAIN_BAND_PRECISION
+
+    class StubModel:
+        feature_names_in_ = ["dns_record_count", "domain_age_days", "nameserver_count",
+                             "has_mx", "otx_pulse_count", "domain_age_known"]
+
+        def predict_proba(self, matrix):
+            return [[0.05, 0.95]]
+
+    scorer = ConfidenceScorer()
+    scorer.domain_gb, scorer.domain_familiarity = StubModel(), None
+
+    def score(dns, **feeds):
+        results = {"whois": {"creation_date": "2010-01-01"}, "passivedns": {"record_count": 10},
+                   "virustotal": {"malicious_votes": 0, "harmless_votes": 60}, **feeds}
+        if dns is not None:
+            results["dns"] = dns
+        return scorer.score_any({"indicator": "host.zone.example", "type": "domain",
+                                 "results": results})
+
+    below_apex = {"resolves": True, "a": ["192.0.2.10"], "nameservers": [], "mx": []}
+    unlisted = score(below_apex)
+    check(unlisted.get("model_abstained") is True and unlisted.get("risk_level") == "LOW"
+          and unlisted.get("confidence_score") == 0.0,
+          f"a host below its zone apex, listed nowhere, reads from the feeds -> "
+          f"{unlisted.get('risk_level')} {unlisted.get('confidence_score')}")
+    check(unlisted.get("band_precision") is None and str(unlisted.get("model")).startswith("domain_"),
+          "the abstained score carries no band and still names the domain route")
+    listed = score(below_apex, threatfox={"found": True, "max_confidence": 100})
+    check(listed.get("model_abstained") is True and listed.get("risk_level") == "HIGH",
+          f"the same host listed on ThreatFox is HIGH from the listing -> {listed.get('risk_level')}")
+    for label, dns in (("no live DNS collected", None),
+                       ("a DNS lookup that failed", {"error": "timeout"}),
+                       ("a domain that no longer resolves", {"resolves": False, "nameservers": []})):
+        out = score(dns)
+        check(out.get("model_abstained") is True and out.get("confidence_score") != 0.95,
+              f"{label}: the model abstains -> {out.get('confidence_score')}")
+    served = score({"resolves": True, "a": ["192.0.2.10"],
+                    "nameservers": ["ns1.zone.example", "ns2.zone.example"], "mx": []})
+    check(not served.get("model_abstained") and served.get("confidence_score") == 0.95
+          and served.get("band_precision") == DOMAIN_BAND_PRECISION["HIGH"],
+          f"with nameservers the model scores it -> {served.get('confidence_score')}")
+    empty = scorer.score_any({"indicator": "host.zone.example", "type": "domain", "results": {}})
+    check(empty.get("risk_level") == "UNKNOWN",
+          f"with nothing collected it stays UNKNOWN -> {empty.get('risk_level')}")
 
 
 def check_publication_gate(entries: dict) -> None:
@@ -3962,6 +4020,7 @@ def main() -> int:
     check_virustotal_resolutions()
     check_urlhaus_payload_and_family()
     check_wildcard_probe_off_by_default()
+    check_model_abstains_without_nameservers()
     check_malware_families()
     check_publication_gate(entries)
 
@@ -3996,10 +4055,12 @@ def main() -> int:
             model = scores[indicator].get("model", "")
             check(model.startswith("domain_"), f"{indicator[:34]} routed to {model or 'nothing'}")
 
+    # Flagged means MEDIUM or above at the thresholds of whichever path scored it.
     print("\n-- confirmed malicious infrastructure is flagged --")
-    for indicator in sorted(CONFIRMED_MALICIOUS):
-        score = scores.get(indicator, {}).get("confidence_score")
-        check(score is not None and score >= 0.5, f"{indicator} flagged (p={score})")
+    for indicator in sorted(set(CONFIRMED_MALICIOUS) - set(KNOWN_LIMITATIONS)):
+        result = scores.get(indicator, {})
+        check(result.get("risk_level") in ("HIGH", "MEDIUM"),
+              f"{indicator} flagged ({result.get('risk_level')}, p={result.get('confidence_score')})")
 
     print("\n-- an indicator no source has seen is UNKNOWN, never LOW --")
     empty = scorer.score_any({
@@ -4024,7 +4085,9 @@ def main() -> int:
         if entry.get("type") != "domain" or indicator not in scores:
             continue
         result = scores[indicator]
-        expected = DOMAIN_BAND_PRECISION.get(result.get("risk_level"))
+        # A score the model did not produce carries no band.
+        by_model = not result.get("model_abstained") and "model_score" not in result
+        expected = DOMAIN_BAND_PRECISION.get(result.get("risk_level")) if by_model else None
         check(result.get("band_precision") == expected,
               f"{indicator[:30]:30} {result.get('risk_level'):6} carries {result.get('band_precision')}")
 

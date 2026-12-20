@@ -144,6 +144,19 @@ class ConfidenceScorer:
                 "features_used": features,
             }
 
+        # No nameservers at the name itself means a dead domain, a host below its
+        # zone apex, or a lookup that never answered. Training holds that shape
+        # almost only on the malicious side, so the model would score the shape
+        # rather than the domain. It abstains and the feeds decide, as they do on
+        # a checkout without a model.
+        if not features.get("nameserver_count"):
+            evidence = self.score_from_evidence(pivot_result)
+            evidence["note"] = ("The domain model does not score a name with no nameservers "
+                                "of its own, so this rests on feed evidence. "
+                                + evidence.get("note", ""))
+            return {**evidence, "model": f"domain_{DOMAIN_MODEL_TAG}",
+                    "model_abstained": True, "features_used": features}
+
         # Columns come from each model rather than from FEATURE_COLUMNS. The two
         # drifted when FEATURE_COLUMNS grew to 14 while the IP model stayed at
         # the 7 it was fitted on, and every infrastructure score raised
@@ -563,7 +576,7 @@ class ConfidenceScorer:
             return {
                 "confidence_score": 0.0,
                 "risk_level": "UNKNOWN",
-                "note": "No source answered for this address.",
+                "note": "No source answered for this indicator.",
             }
 
         detections = vt.get("malicious_votes", 0) or 0
