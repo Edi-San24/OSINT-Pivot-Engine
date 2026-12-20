@@ -627,6 +627,51 @@ def check_model_abstains_without_nameservers() -> None:
           f"with nothing collected it stays UNKNOWN -> {empty.get('risk_level')}")
 
 
+def check_mcp_export_stays_in_exports() -> None:
+    """
+    The MCP STIX export writes only inside exports/. Its caller is a model that
+    reads investigation text, so a path in the request is refused, never followed.
+    """
+    print("\n-- the MCP STIX export writes only inside exports/ --")
+    import tempfile
+    import mcp_server
+
+    written = []
+
+    class Recorder:
+        def export(self, result, path):
+            written.append(path)
+            return path
+
+    original_engine = mcp_server._engine
+    original_dir = getattr(mcp_server, "EXPORT_DIR", None)
+    mcp_server._engine = lambda: {"STIXExporter": Recorder}
+    mcp_server._INVESTIGATIONS["exportprobe"] = {
+        "indicator": "exportprobe", "visited": ["exportprobe"],
+        "full_results": [{"indicator": "exportprobe", "type": "domain", "results": {}}],
+    }
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_server.EXPORT_DIR = mcp_server.Path(tmp)
+            for path in ("/tmp/outside.json", "../../outside.json", "sub/inside.json", ".."):
+                written.clear()
+                out = mcp_server.export_stix("exportprobe", path)
+                check("error" in out and not written, f"{path!r} is refused -> {str(out)[:60]}")
+            written.clear()
+            mcp_server.export_stix("exportprobe", "bundle")
+            mcp_server.export_stix("exportprobe")
+            check([os.path.dirname(p) for p in written] == [tmp, tmp]
+                  and [os.path.basename(p) for p in written] == ["bundle.json", "exportprobe_stix.json"],
+                  f"a file name lands in exports/ -> {[os.path.basename(p) for p in written]}")
+    finally:
+        mcp_server._engine = original_engine
+        if original_dir is None:
+            mcp_server.__dict__.pop("EXPORT_DIR", None)
+        else:
+            mcp_server.EXPORT_DIR = original_dir
+        mcp_server._INVESTIGATIONS.pop("exportprobe", None)
+
+
 def check_publication_gate(entries: dict) -> None:
     """
     A domain the chain discovered needs a source other than our own model
@@ -2479,19 +2524,22 @@ def check_stix_bundle_contract() -> None:
         def export(self, *args, **kwargs):
             raise ValueError("synthetic exporter failure")
 
-    original = mcp_server._engine
+    import tempfile
+    original, export_dir = mcp_server._engine, mcp_server.EXPORT_DIR
     mcp_server._engine = lambda: {"STIXExporter": Exploding}
     mcp_server._INVESTIGATIONS["stixprobe"] = {
         "indicator": "stixprobe", "visited": ["stixprobe"],
         "full_results": [{"indicator": "stixprobe", "type": "domain", "results": {}}],
     }
     try:
-        out = mcp_server.export_stix("stixprobe")
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_server.EXPORT_DIR = mcp_server.Path(tmp)
+            out = mcp_server.export_stix("stixprobe")
         handled = isinstance(out, dict) and "error" in out
     except Exception as e:
         handled, out = False, f"raised {type(e).__name__}"
     finally:
-        mcp_server._engine = original
+        mcp_server._engine, mcp_server.EXPORT_DIR = original, export_dir
         mcp_server._INVESTIGATIONS.pop("stixprobe", None)
     check(handled, f"an exporter exception becomes an error result -> {str(out)[:60]}")
 
@@ -4021,6 +4069,7 @@ def main() -> int:
     check_urlhaus_payload_and_family()
     check_wildcard_probe_off_by_default()
     check_model_abstains_without_nameservers()
+    check_mcp_export_stays_in_exports()
     check_malware_families()
     check_publication_gate(entries)
 

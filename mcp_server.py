@@ -305,6 +305,21 @@ def get_raw_pivot_data(seed: str, source: str = "", indicator: str = "") -> dict
     return {"truncated": False, "data": payload}
 
 
+# STIX bundles land here and nowhere else. The caller is a model reading
+# investigation text, which an attacker can write, so it never picks a directory.
+EXPORT_DIR = PROJECT_ROOT / "exports"
+
+
+def _export_target(seed: str, file_name: str) -> Path:
+    """A plain file name inside EXPORT_DIR. Anything carrying a path is refused."""
+    safe_seed = "".join(c if c.isalnum() or c in "-._" else "_" for c in seed)
+    name = file_name or f"{safe_seed}_stix.json"
+    if name in (".", "..") or Path(name).name != name:
+        raise ValueError("Give a file name, not a path. Exports are written to the "
+                         "project's exports/ folder.")
+    return EXPORT_DIR / (name if name.endswith(".json") else f"{name}.json")
+
+
 @mcp.tool()
 def export_stix(seed: str, output_path: str = "") -> dict:
     """
@@ -316,9 +331,14 @@ def export_stix(seed: str, output_path: str = "") -> dict:
 
     Args:
         seed: The seed passed to a previous investigate() call.
-        output_path: Destination path. Relative paths resolve against the
-            project root. Defaults to <seed>_stix.json.
+        output_path: A file name, written inside the project's exports/ folder.
+            A path is refused. Defaults to <seed>_stix.json.
     """
+    try:
+        target = _export_target(seed, output_path)
+    except ValueError as e:
+        return {"error": str(e)}
+
     engine = _engine()
     result = _cached(seed)
     if result is None:
@@ -328,14 +348,10 @@ def export_stix(seed: str, output_path: str = "") -> dict:
             "hint": "Call investigate(seed) first.",
         }
 
-    safe_name = "".join(c if c.isalnum() or c in "-._" else "_" for c in seed)
-    target = Path(output_path) if output_path else Path(f"{safe_name}_stix.json")
-    if not target.is_absolute():
-        target = PROJECT_ROOT / target
-
     # An exporter failure is reported, not raised. This runs over stdio, where an
     # unhandled exception is a transport-level error the caller cannot read.
     try:
+        target.parent.mkdir(exist_ok=True)
         with contextlib.redirect_stdout(sys.stderr):
             written = engine["STIXExporter"]().export(result, str(target))
     except Exception as e:
