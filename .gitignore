@@ -56,5 +56,4 @@ roc_*.png
 # so joblib.load() on a file from a pull request is arbitrary code execution, and
 # a subtly retrained model is invisible to review in a way a CSV row is not.
 # tests/test_domain_model.py skips rather than fails when none is installed.
-models/*_domain.joblib
-models/feature_columns_domain.joblib
+*.joblib

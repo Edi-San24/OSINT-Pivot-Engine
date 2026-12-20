@@ -24,7 +24,6 @@ ORG_PROFILE_PATH = str(PROJECT_ROOT / "org_profile.yaml")
 load_dotenv(PROJECT_ROOT / ".env")
 
 # API Keys
-SHODAN_API_KEY = os.getenv("SHODAN_API_KEY", "")
 VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY", "")
 CENSYS_API_KEY = os.getenv("CENSYS_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")

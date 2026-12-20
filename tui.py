@@ -84,8 +84,6 @@ CREDENTIALS = [
     ("ANTHROPIC_API_KEY", "Anthropic", False,
      "Writes the analyst summary. Without it everything else still runs.",
      "console.anthropic.com"),
-    ("SHODAN_API_KEY", "Shodan", False,
-     "Open ports, banners, hosting details.", "account.shodan.io"),
     ("CENSYS_API_KEY", "Censys", False,
      "Certificate transparency and geolocation.", "search.censys.io/account/api"),
     ("SPIDERFOOT_URL", "SpiderFoot URL", False,

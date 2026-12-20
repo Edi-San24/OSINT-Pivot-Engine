@@ -1,8 +1,10 @@
 # connectors/rdap.py
-# RDAP registration lookups — the structured replacement for port-43 WHOIS.
+# Registration lookups: RDAP first, the structured replacement for port-43 WHOIS,
+# and WHOIS as the fallback for registries RDAP does not answer for.
 
 import logging
 import requests
+import whois
 
 from core.detector import registrable_domain
 
@@ -210,3 +212,53 @@ class RDAPConnector:
         except Exception as e:
             logger.error(f"RDAP query failed for '{domain}': {str(e)[:100]}")
             return {"error": str(e)[:200], "indicator": domain, "source": "rdap"}
+
+
+class WHOISConnector:
+    """
+    Connector for WHOIS domain registration lookups.
+    No API key required.
+    """
+
+    def __init__(self):
+        pass
+
+    def query_domain(self, domain: str) -> dict:
+        """
+        Queries WHOIS for domain registration data.
+        Returns registrar, creation date and nameservers.
+        """
+        try:
+            w = whois.whois(domain)
+
+            def parse_date(val):
+                if isinstance(val, list):
+                    val = val[0]
+                return str(val)[:10] if val else "unknown"
+
+            return {
+                "indicator": domain,
+                "type": "domain",
+                "source": "whois",
+                "registrar": w.get("registrar", "unknown"),
+                "creation_date": parse_date(w.get("creation_date")),
+                "expiration_date": parse_date(w.get("expiration_date")),
+                "nameservers": w.get("name_servers", []),
+                "country": w.get("country", "unknown"),
+            }
+
+        except Exception as e:
+            error_str = str(e)
+            if "No match for" in error_str or "NOT FOUND" in error_str.upper():
+                return {
+                    "indicator": domain,
+                    "type": "domain",
+                    "source": "whois",
+                    "registrar": "unknown",
+                    "creation_date": "unknown",
+                    "expiration_date": "unknown",
+                    "nameservers": [],
+                    "country": "unknown",
+                    "note": "Domain not found in WHOIS registry — may be expired, deleted, or unregistered."
+                }
+            return {"error": error_str[:200], "indicator": domain, "source": "whois"}

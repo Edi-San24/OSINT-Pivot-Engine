@@ -18,8 +18,7 @@ from core.risk import CDN_RANGES, is_routable_ip, last_seen_within
 from connectors.virustotal import VirusTotalConnector
 from connectors.shodan import ShodanConnector
 from connectors.censys import CensysConnector
-from connectors.whois import WHOISConnector
-from connectors.rdap import RDAPConnector
+from connectors.rdap import RDAPConnector, WHOISConnector
 
 # Licensed sources. Their connectors are gitignored and absent from any clone,
 # so they are imported defensively — the public engine has to run without them.

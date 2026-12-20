@@ -2637,7 +2637,7 @@ def check_cloud_is_not_cdn() -> None:
     the same way, so a name match scores every server it sells as a CDN.
     """
     print("\n-- a cloud server is not a CDN edge --")
-    from core.context import detect_infrastructure_type
+    from core.risk import detect_infrastructure_type
 
     def pivot(ip, asn, owner, kind="ipv4"):
         return {"indicator": ip, "type": kind, "results": {
@@ -3024,7 +3024,7 @@ def _synthetic_domain_models(directory: str) -> str:
     import numpy as np
     import pandas as pd
     from sklearn.ensemble import GradientBoostingClassifier
-    from core.familiarity import fit_familiarity
+    from core.scorer import fit_familiarity
     from core.scorer import DOMAIN_MODEL_TAG
 
     rng = np.random.default_rng(7)
@@ -3121,7 +3121,7 @@ def check_unfamiliar_is_a_note() -> None:
     import numpy as np
     import pandas as pd
     import core.agent as agent
-    from core.familiarity import fit_familiarity
+    from core.scorer import fit_familiarity
 
     print("\n-- an unfamiliar domain gets a note, never a different score --")
     rng = np.random.default_rng(3)

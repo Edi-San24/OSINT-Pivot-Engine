@@ -15,7 +15,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import classification_report, roc_auc_score
 from sklearn.pipeline import Pipeline
 from core.features import build_feature_matrix, FEATURE_COLUMNS
-from core.familiarity import FAMILIARITY_CONTAMINATION, FAMILIARITY_TREES, fit_familiarity
+from core.scorer import FAMILIARITY_CONTAMINATION, FAMILIARITY_TREES, fit_familiarity
 from config import MODEL_DIR, DATA_DIR
 
 # Model output directory — shared with core/scorer.py via config so training

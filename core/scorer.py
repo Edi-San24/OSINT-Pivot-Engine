@@ -17,9 +17,32 @@ from core.features import extract_features, AGE_UNKNOWN
 # the other.
 from core.risk import BASE_RATES, DEFAULT_THRESHOLDS, DOMAIN_BAND_PRECISION, score_to_risk
 from config import MODEL_DIR
+from sklearn.ensemble import IsolationForest
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
 
 logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
+
+# Share of training domains the familiarity model treats as unlike the rest.
+# Small on purpose: the note is for the rare input the classifier has little
+# basis for, and flagging a fifth of everything would make it noise.
+FAMILIARITY_CONTAMINATION = 0.02
+FAMILIARITY_TREES = 200
+
+
+def fit_familiarity(X) -> Pipeline:
+    """
+    An isolation forest over the classifier's feature matrix, marking the few
+    inputs least like its training data. Imputed as the classifier is, so an
+    unpublished registration date is not itself unusual. core/trainer.py fits it
+    here, where it imports without MLflow.
+    """
+    return Pipeline([
+        ("impute_absent", SimpleImputer(missing_values=-1, strategy="median")),
+        ("forest", IsolationForest(contamination=FAMILIARITY_CONTAMINATION,
+                                   n_estimators=FAMILIARITY_TREES, random_state=42)),
+    ]).fit(X)
 
 # Full marks on each component, set to the 95th percentile of the measured
 # distribution across all ATT&CK groups. Must stay above the connector's

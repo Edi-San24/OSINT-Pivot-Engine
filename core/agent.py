@@ -20,7 +20,6 @@ import config
 from config import ANTHROPIC_API_KEY
 from core.executor import LICENSED_SOURCES, PivotExecutor, certificate_source
 from core.scorer import ConfidenceScorer
-from core.context import detect_infrastructure_type
 from core.graph_scorer import GraphScorer
 from core.temporal_scorer import TemporalScorer
 from core.ner_extractor import NERExtractor
@@ -28,6 +27,7 @@ from core.detector import detect_type
 from core.risk import (
     NON_INFRASTRUCTURE_TYPES,
     DEFAULT_THRESHOLDS,
+    detect_infrastructure_type,
     enforce_verdict,
     is_cdn_edge,
     is_routable_ip,
