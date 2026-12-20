@@ -168,9 +168,9 @@ Domains go through a gradient-boosting model. Everything else is scored directly
 
 Evidence scores combine by noisy-OR rather than by averaging, so each source can only raise confidence. Averaging was tried and it penalised silence: URLhaus answering "not found" about a command-and-control address dragged a confidence-100 ThreatFox listing down to MEDIUM, even though URLhaus tracks malware URLs and has no reason to know about a C2.
 
-The domain model reads registration age, nameserver count, MX presence, wildcard zones and DNS record count. It deliberately excludes the VirusTotal columns. Those are three views of one number, and on their own they score AUC 0.96, so a model leaning on them just repeats what VirusTotal already told you and inherits its blind spots too.
+The domain model reads registration age, nameserver count, MX presence, passive DNS record count and OTX pulse count. It deliberately excludes the VirusTotal columns. Those are three views of one number, and on their own they score AUC 0.96, so a model leaning on them just repeats what VirusTotal already told you and inherits its blind spots too.
 
-5-fold ROC-AUC is 0.878 ± 0.037 on 383 labelled domains. The band percentages above are out-of-fold across eight resampled 5-fold splits.
+Cross-validated ROC-AUC is 0.86 ± 0.04 on 383 labelled domains. The band percentages above are out-of-fold across eight resampled 5-fold splits.
 
 `confidence_score` ranks, it does not calibrate: 0.67 is not "67% likely malicious". Proper calibration was attempted and abandoned. Platt scaling made the calibration error worse, isotonic gained almost nothing and cost accuracy, and at 383 rows both were fitting noise. Publishing the measured band rate is more honest than a transformed number that looks more precise than the data supports.
 
@@ -236,7 +236,7 @@ The trained models are **not** included, on purpose. A model file is a Python pi
 
 ```bash
 python core/trainer.py --dataset domain --data data/training_data_domains_v2.csv \
-    --tag v2c --exclude harmless_votes,malicious_ratio,malicious_votes,urlhaus_listed
+    --tag v2d --exclude harmless_votes,malicious_ratio,malicious_votes,urlhaus_listed,has_wildcard_dns
 ```
 
 To gather fresh training data, use `scripts/collect_training_data.py`. Run it with `--dry-run` first: it writes out the list of domains it plans to check so you can review them before committing an hour of API quota. Experiment tracking goes through MLflow.

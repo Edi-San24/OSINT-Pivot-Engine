@@ -9,6 +9,8 @@ import string
 import dns.resolver
 import dns.reversename
 
+import config
+
 logger = logging.getLogger(__name__)
 
 # Per-query and total budget. Kept well inside core.executor.REQUEST_TIMEOUT so
@@ -147,11 +149,15 @@ class DNSConnector:
             "probe_resolved_to": addresses,
         }
 
-    def query_domain(self, domain: str) -> dict:
+    def query_domain(self, domain: str, probe_wildcard: bool | None = None) -> dict:
         """
-        Resolves a domain live and probes its zone for a wildcard.
-        Records are current state only — core.passivedns covers history.
+        Resolves a domain live. The zone's wildcard check runs only when enabled,
+        by argument or config.DNS_WILDCARD_PROBE, since its random name reaches
+        the zone's own nameservers. Records are current state only;
+        core.passivedns covers history.
         """
+        if probe_wildcard is None:
+            probe_wildcard = config.DNS_WILDCARD_PROBE
         try:
             records = {rtype: self._query(domain, rtype) for rtype in RECORD_TYPES}
             resolves = bool(records["A"] or records["AAAA"] or records["CNAME"])
@@ -173,10 +179,12 @@ class DNSConnector:
 
             # Only meaningful for a name that answers; a dead domain tells us
             # nothing about its zone.
-            result["wildcard"] = (
-                self._wildcard(domain) if resolves
-                else {"checked": False, "reason": "domain does not resolve"}
-            )
+            if not resolves:
+                result["wildcard"] = {"checked": False, "reason": "domain does not resolve"}
+            elif not probe_wildcard:
+                result["wildcard"] = {"checked": False, "reason": "wildcard probe off"}
+            else:
+                result["wildcard"] = self._wildcard(domain)
             return result
 
         except Exception as e:

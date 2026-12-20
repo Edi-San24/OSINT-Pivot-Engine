@@ -59,6 +59,10 @@ MAX_AGE_DAYS = 3650
 # the model can separate it from any genuine age including zero.
 AGE_UNKNOWN = -1
 
+# Wildcard state when the zone was not probed. The training pipeline imputes -1
+# like the unknown age, so an unprobed zone never reads as "no wildcard".
+WILDCARD_UNKNOWN = -1
+
 
 def _age_days(created: str) -> int:
     """
@@ -127,11 +131,12 @@ def extract_features(pivot_result: dict) -> dict:
     domain_age_known = 0 if domain_age_days == AGE_UNKNOWN else 1
 
     # Live DNS shape. A wildcard zone means every hostname resolves, which is
-    # how generated attacker hostnames behave — though cPanel sets one by
+    # how generated attacker hostnames behave, though cPanel sets one by
     # default, so it is a weak signal on its own rather than a tell.
     live = results.get("dns", {}) or {}
-    wildcard = (live.get("wildcard") or {}).get("is_wildcard")
-    has_wildcard_dns = 1 if wildcard else 0
+    wildcard = live.get("wildcard") or {}
+    has_wildcard_dns = ((1 if wildcard["is_wildcard"] else 0) if "is_wildcard" in wildcard
+                        else WILDCARD_UNKNOWN)
     nameserver_count = len(live.get("nameservers") or [])
     has_mx = 1 if (live.get("mx") or []) else 0
 

@@ -65,5 +65,9 @@ MAX_RESULTS_PER_SOURCE = 10
 # choice from a short list, so the smallest current model is enough.
 PIVOT_PLANNER_MODEL = os.getenv("PIVOT_PLANNER_MODEL", "claude-haiku-5-5")
 
+# The DNS wildcard check sends a random name to the target's own zone, where its
+# operator can see it, so it runs only when this is set to 1.
+DNS_WILDCARD_PROBE = os.getenv("DNS_WILDCARD_PROBE", "0") == "1"
+
 # Output settings
 DEFAULT_OUTPUT_FORMAT = "terminal" # options: terminal, json, csv

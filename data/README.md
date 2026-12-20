@@ -8,8 +8,11 @@ Train the live model from it:
 
 ```
 python core/trainer.py --dataset domain --data data/training_data_domains_v2.csv \
-    --tag v2c --exclude harmless_votes,malicious_ratio,malicious_votes,urlhaus_listed
+    --tag v2d --exclude harmless_votes,malicious_ratio,malicious_votes,urlhaus_listed,has_wildcard_dns
 ```
+
+`has_wildcard_dns` is excluded because the probe that fills it is off by default:
+it sends a random name to the target's own zone, so a live run reads it as unknown.
 
 Training is deterministic, with `random_state=42` throughout, so retraining from
 this file reproduces the shipped model's predictions exactly. Models are not

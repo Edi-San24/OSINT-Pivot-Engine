@@ -35,15 +35,17 @@ ALIAS_FULL_MARKS = 9
 # so this saturates early on purpose.
 SAMPLE_VOLUME_FULL_MARKS = 50
 
-# The live domain model. v2c is the variant trained without the VirusTotal
-# features: those three columns are one number viewed three ways and score well
-# on their own, so a model leaning on them cannot say anything VirusTotal has
-# not already said. Excluding them is what lets the model flag a domain with no
-# detections against it.
+# The live domain model. v2d is trained without the VirusTotal features: those
+# three columns are one number viewed three ways and score well on their own,
+# so a model leaning on them cannot say anything VirusTotal has not already
+# said. Excluding them is what lets the model flag a domain with no detections
+# against it. It also leaves out has_wildcard_dns, which needs a live probe of
+# the target's zone; that probe is off by default, and a model trained on it
+# reads every unprobed zone as "no wildcard".
 #
 # Change this tag to swap variants; the models keep their own column lists, so
 # nothing else needs touching.
-DOMAIN_MODEL_TAG = "v2c"
+DOMAIN_MODEL_TAG = "v2d"
 
 # Order of the levels, for choosing the stronger of two readings.
 LEVEL_RANK = {"UNKNOWN": -1, "LOW": 0, "MEDIUM": 1, "HIGH": 2}

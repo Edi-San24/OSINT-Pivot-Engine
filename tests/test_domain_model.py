@@ -65,8 +65,8 @@ KNOWN_LIMITATIONS = {
     ),
     "eversxcellence.co.za": (
         "Legitimate 2019 business, but independently reported as ClickFix-compromised. "
-        "Scored benign because its infrastructure is benign; the maliciousness is in "
-        "served content, which no feature here observes."
+        "Its infrastructure is benign and the maliciousness is in served content, which "
+        "no feature here observes, so its MEDIUM rests on hosting shape alone."
     ),
 }
 
@@ -74,7 +74,7 @@ KNOWN_LIMITATIONS = {
 # wide enough to survive a retrain on more data and narrow enough that a
 # collapsing or inverting model fails loudly.
 BASELINE = {
-    "eversxcellence.co.za": 0.288,
+    "eversxcellence.co.za": 0.511,
     "thekinsmenservers.com": 0.615,
     "briansclub.cm": 0.963,
     "shhsift.click": 0.953,
@@ -516,6 +516,57 @@ def check_urlhaus_payload_and_family() -> None:
           "a family lookup under 'urlhaus' is no listing, corroboration or currency in a pulse")
     check(sx._feed_listed(own_shape) == "URLhaus" and sx._evidence_age_days(own_shape) == 0.0,
           "the file's own live listing still counts")
+
+
+def check_wildcard_probe_off_by_default() -> None:
+    """
+    Live DNS sends no random name to a target's zone unless enabled, and a zone
+    that was not probed reaches the model as unknown, never as "no wildcard".
+    """
+    print("\n-- the wildcard probe is off by default, and an unprobed zone is unknown --")
+    import config
+    from connectors.dns import DNSConnector
+    from core.features import extract_features, WILDCARD_UNKNOWN
+
+    asked = []
+    connector = DNSConnector.__new__(DNSConnector)
+
+    def fake_query(name, rtype):
+        asked.append(name)
+        return ["192.0.2.10"] if rtype == "A" else []
+
+    connector._query = fake_query
+    connector._query_txt = lambda name: []
+    connector._zone_apex = lambda name: "zone.example"
+
+    saved = config.DNS_WILDCARD_PROBE
+    try:
+        config.DNS_WILDCARD_PROBE = False
+        default = connector.query_domain("www.zone.example")
+        default_extra = set(asked) - {"www.zone.example"}
+        asked.clear()
+        enabled = connector.query_domain("www.zone.example", probe_wildcard=True)
+        enabled_extra = set(asked) - {"www.zone.example"}
+        config.DNS_WILDCARD_PROBE = True
+        by_config = connector.query_domain("www.zone.example")
+    finally:
+        config.DNS_WILDCARD_PROBE = saved
+
+    check(not default_extra and default["wildcard"] == {"checked": False, "reason": "wildcard probe off"},
+          f"by default only the name itself is looked up -> extra names {sorted(default_extra)}")
+    check(len(enabled_extra) == 1 and next(iter(enabled_extra)).endswith(".zone.example")
+          and enabled["wildcard"].get("is_wildcard") is True,
+          f"enabled, one random name under the zone is asked -> {sorted(enabled_extra)}")
+    check(by_config["wildcard"].get("checked") is True, "the config switch enables it as well")
+
+    def feature(dns_block):
+        pivot = {"indicator": "www.zone.example", "type": "domain", "results": {"dns": dns_block}}
+        return extract_features(pivot)["has_wildcard_dns"]
+
+    check(feature(default) == WILDCARD_UNKNOWN, "a zone that was not probed is unknown to the model")
+    check(feature(enabled) == 1, "a probed wildcard zone reads as one")
+    check(feature({"wildcard": {"checked": True, "is_wildcard": False}}) == 0,
+          "a probed zone without a wildcard reads as zero")
 
 
 def check_publication_gate(entries: dict) -> None:
@@ -3910,6 +3961,7 @@ def main() -> int:
     check_registrable_domains()
     check_virustotal_resolutions()
     check_urlhaus_payload_and_family()
+    check_wildcard_probe_off_by_default()
     check_malware_families()
     check_publication_gate(entries)
 
@@ -3919,7 +3971,7 @@ def main() -> int:
         # model-free checks above still have to be able to fail.
         print("\nSKIP: no domain model installed. Train one with:")
         print("  python core/trainer.py --dataset domain --data data/training_data_domains_v2.csv \\")
-        print("      --tag v2c --exclude harmless_votes,malicious_ratio,malicious_votes,urlhaus_listed")
+        print("      --tag v2d --exclude harmless_votes,malicious_ratio,malicious_votes,urlhaus_listed,has_wildcard_dns")
         if failures:
             print(f"\nFAILED: {len(failures)} check(s) before the model gate")
             for f in failures:
