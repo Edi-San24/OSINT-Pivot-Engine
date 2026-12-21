@@ -746,6 +746,75 @@ def check_cli_saves_before_drawing() -> None:
           f"a display failure still leaves the result on disk -> saved={saved}")
 
 
+def check_tor_exit_from_the_list() -> None:
+    """Tor is decided by the Tor Project's exit list, never by hostnames an operator chooses."""
+    print("\n-- Tor exits come from the exit list, not from hostnames --")
+    import types
+    import connectors.onion as onion
+    import core.executor as ex
+    from core.risk import detect_infrastructure_type
+
+    def context(tor_block=None, names=("tor-exit.attacker.example",)):
+        results = {"passivedns": {"records": [{"domain": n} for n in names]}}
+        if tor_block is not None:
+            results["tor_exit"] = tor_block
+        return detect_infrastructure_type({"indicator": "198.51.100.7", "type": "ipv4",
+                                           "results": results})
+
+    named = context()
+    check(not named["is_tor_exit"] and named["confidence_modifier"] == 0.0,
+          f"a hostname containing 'tor-exit' earns no discount -> {named['confidence_modifier']}")
+    listed = context({"listed": True}, names=())
+    check(listed["is_tor_exit"] and listed["confidence_modifier"] == -0.4,
+          f"an address on the exit list is a Tor exit -> {listed['infrastructure_type']}")
+    check(not context({"error": "timeout"}, names=())["is_tor_exit"],
+          "an unanswered exit-list lookup earns no discount")
+
+    if not hasattr(onion, "_fetch_exit_list"):
+        check(False, "the onion connector has no exit-list lookup")
+        return
+    fetches = []
+
+    def fetch():
+        fetches.append(1)
+        return "# exit addresses\n198.51.100.7\n\n203.0.113.9\n"
+
+    def unreachable():
+        raise OSError("unreachable")
+
+    saved_fetch, saved_cache = onion._fetch_exit_list, dict(onion._tor_exits)
+    try:
+        onion._tor_exits.update(fetched=0.0, addresses=None)
+        onion._fetch_exit_list = fetch
+        connector = onion.OnionConnector()
+        on, off = connector.tor_exit("198.51.100.7"), connector.tor_exit("192.0.2.1")
+        check(on.get("listed") is True and off.get("listed") is False and len(fetches) == 1,
+              f"the list is parsed once and answers both ways -> {on.get('listed')}, "
+              f"{off.get('listed')}, fetched {len(fetches)}x")
+        onion._tor_exits.update(fetched=0.0, addresses=None)
+        onion._fetch_exit_list = unreachable
+        down = connector.tor_exit("198.51.100.7")
+        check("error" in down and "listed" not in down,
+              f"an unreachable list is an error, never 'not an exit' -> {sorted(down)}")
+    finally:
+        onion._fetch_exit_list = saved_fetch
+        onion._tor_exits.clear()
+        onion._tor_exits.update(saved_cache)
+
+    asked = []
+    saved_run = ex._run_parallel
+    ex._run_parallel = lambda tasks, *args, **kwargs: asked.extend(tasks) or {n: {} for n in tasks}
+    try:
+        executor = ex.PivotExecutor.__new__(ex.PivotExecutor)
+        executor.dnsdb = None
+        executor._expand_family = lambda results: None
+        executor.vt = types.SimpleNamespace(query_resolutions=lambda *args, **kwargs: {})
+        executor.pivot_ip("198.51.100.7")
+    finally:
+        ex._run_parallel = saved_run
+    check("tor_exit" in asked, "an address pivot asks the exit list")
+
+
 def check_publication_gate(entries: dict) -> None:
     """
     A domain the chain discovered needs a source other than our own model
@@ -4146,6 +4215,7 @@ def main() -> int:
     check_mcp_export_stays_in_exports()
     check_untrusted_text_is_shown_not_obeyed()
     check_cli_saves_before_drawing()
+    check_tor_exit_from_the_list()
     check_malware_families()
     check_publication_gate(entries)
 

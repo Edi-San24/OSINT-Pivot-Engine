@@ -348,12 +348,6 @@ def verdict_source(result: dict) -> str:
 
 # Infrastructure context: known shapes, such as a Tor exit, a CDN edge or shared
 # hosting, whose raw score overstates the risk, and how far to lower it.
-# Known infrastructure patterns that reduce confidence
-TOR_EXIT_PATTERNS = [
-    "tor-exit", "torservers", "tor relay",
-    "for-privacy.net", "torproject.org"
-]
-
 SHARED_HOSTING_PATTERNS = [
     "plesk", "cpanel", "whm", "shared hosting",
     "bluehost", "godaddy", "hostgator"
@@ -381,18 +375,14 @@ def detect_infrastructure_type(pivot_result: dict) -> dict:
         "confidence_modifier": 0.0
     }
 
-    # Check PassiveDNS records for Tor patterns
-    passivedns = results.get("passivedns", {})
-    records = passivedns.get("records", [])
-    for record in records:
-        domain = record.get("domain", "").lower()
-        for pattern in TOR_EXIT_PATTERNS:
-            if pattern in domain:
-                context["is_tor_exit"] = True
-                context["infrastructure_type"] = "tor_exit_node"
-                context["confidence_modifier"] = -0.4
-                logger.info("Tor exit node detected. Applying confidence modifier.")
-                break
+    # Decided by the Tor Project's exit list, never by hostnames: whoever runs an
+    # address chooses the names that point at it. An unanswered lookup is no
+    # evidence either way, so only a confirmed listing earns the discount.
+    if (results.get("tor_exit") or {}).get("listed") is True:
+        context["is_tor_exit"] = True
+        context["infrastructure_type"] = "tor_exit_node"
+        context["confidence_modifier"] = -0.4
+        logger.info("Tor exit node detected. Applying confidence modifier.")
 
     # Matched on the address, not the provider name. A provider that also sells
     # cloud servers names its single-tenant machines and its shared edge alike.

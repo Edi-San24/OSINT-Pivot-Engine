@@ -248,6 +248,7 @@ class PivotExecutor:
             "censys": lambda: self.censys.query_ip(ip),
             "dns": lambda: self.dns.query_ip(ip),
             "ahmia": lambda: self.ahmia.search(ip),
+            "tor_exit": lambda: self.ahmia.tor_exit(ip),
             "urlhaus": lambda: self.urlhaus.query_host(ip),
             "threatfox": lambda: self.threatfox.query_indicator(ip, "ipv4"),
             "otx": lambda: self.otx.query_indicator(ip, "IPv4"),

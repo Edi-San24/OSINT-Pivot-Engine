@@ -2,7 +2,11 @@
 # Dark web search connector for the OSINT Pivot Engine.
 
 import logging
+import threading
+import time
 import urllib.parse
+
+import requests
 from playwright.sync_api import sync_playwright
 from config import MAX_RESULTS_PER_SOURCE
 
@@ -13,6 +17,45 @@ logger = logging.getLogger(__name__)
 BROWSER_TIMEOUT_MS = 10000
 PAGE_TIMEOUT_MS = 8000
 
+# The Tor Project's own list of current exit addresses. Deciding Tor from it,
+# never from hostnames, keeps the verdict out of the hands of whoever names a
+# host. Cached so an investigation asks for it at most every few hours.
+TOR_EXIT_LIST_URL = "https://check.torproject.org/torbulkexitlist"
+TOR_EXIT_TTL_SECONDS = 3 * 3600
+TOR_EXIT_TIMEOUT = 15
+_tor_exits = {"fetched": 0.0, "addresses": None}
+_tor_lock = threading.Lock()
+
+
+def _fetch_exit_list() -> str:
+    response = requests.get(TOR_EXIT_LIST_URL, timeout=TOR_EXIT_TIMEOUT)
+    response.raise_for_status()
+    return response.text
+
+
+def exit_addresses() -> frozenset:
+    """
+    Current Tor exit addresses, from cache while fresh. A failed refresh keeps
+    the cached copy; with no copy at all it raises, so an unanswered question is
+    never read as "not an exit".
+    """
+    with _tor_lock:
+        cached = _tor_exits["addresses"]
+        if cached is not None and time.time() - _tor_exits["fetched"] < TOR_EXIT_TTL_SECONDS:
+            return cached
+        try:
+            addresses = frozenset(line.strip() for line in _fetch_exit_list().splitlines()
+                                  if line.strip() and not line.startswith("#"))
+            if not addresses:
+                raise ValueError("the Tor exit list came back empty")
+        except Exception:
+            if cached is not None:
+                logger.warning("Tor exit list refresh failed; using the cached copy.")
+                return cached
+            raise
+        _tor_exits.update(fetched=time.time(), addresses=addresses)
+        return addresses
+
 
 class OnionConnector:
     """
@@ -22,6 +65,14 @@ class OnionConnector:
 
     def __init__(self):
         pass
+
+    def tor_exit(self, ip: str) -> dict:
+        """Whether an address is a current Tor exit, by the Tor Project's list."""
+        try:
+            listed = ip.strip() in exit_addresses()
+        except Exception as e:
+            return {"indicator": ip, "source": "tor_exit_list", "error": str(e)[:200]}
+        return {"indicator": ip, "source": "tor_exit_list", "listed": listed}
 
     def search(self, indicator: str) -> dict:
         """
