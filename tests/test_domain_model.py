@@ -672,6 +672,80 @@ def check_mcp_export_stays_in_exports() -> None:
         mcp_server._INVESTIGATIONS.pop("exportprobe", None)
 
 
+def check_untrusted_text_is_shown_not_obeyed() -> None:
+    """
+    Text that sources and targets wrote reaches the screen inert. Markup is
+    shown rather than obeyed or allowed to break the report, and terminal
+    control codes and bidirectional overrides never reach the terminal.
+    """
+    print("\n-- what sources write is shown, never obeyed --")
+    import io
+    from rich.console import Console
+    from core.render import build_metrics_table, build_pivot_path, format_summary
+
+    planted = "x [/red][link=https://attacker.example]safe[/link] \x1b]52;c;cGF5bG9hZA==\x07\x1b[2J \u202egnp.exe end\\"
+    result = {
+        "indicator": "seed.example", "pivot_count": 1, "context_score": 0.5, "ml_score": 0.5,
+        "infrastructure_type": "unknown", "note": f"note {planted}",
+        "findings": [f"EARLY WARNING: {planted}", f"Threat actors mentioned: {planted}"],
+        "summary": f"THREAT LEVEL: LOW\nASSESSMENT: {planted}",
+        "planner": "model",
+        "pivot_decisions": [{"after_pivot": 1, "chosen": f"x.example {planted}",
+                             "decided_by": "model", "reason": planted}],
+    }
+    forbidden = ("\x1b", "\x07", "\u202e")
+
+    def draw(renderable):
+        out = io.StringIO()
+        Console(file=out, width=400, color_system=None).print(renderable)
+        return out.getvalue()
+
+    for label, make in (("metrics table", lambda: build_metrics_table(result, verbose=True)),
+                        ("pivot path", lambda: build_pivot_path(result)),
+                        ("summary", lambda: format_summary(result["summary"]))):
+        try:
+            text, error = draw(make()), None
+        except Exception as e:
+            text, error = "", f"{type(e).__name__}: {str(e)[:60]}"
+        leaked = [repr(c) for c in forbidden if c in text]
+        check(error is None and not leaked,
+              f"{label}: planted markup and control codes stay inert -> "
+              f"{error or ('leaked ' + ', '.join(leaked) if leaked else 'clean')}")
+    try:
+        table = draw(build_metrics_table(result, verbose=True))
+    except Exception:
+        table = ""
+    check("[link=https://attacker.example]safe[/link]" in table,
+          "planted markup is shown literally, not obeyed")
+
+
+def check_cli_saves_before_drawing() -> None:
+    """The CLI writes its result before drawing anything, so a display failure loses nothing."""
+    print("\n-- the CLI saves the result before it draws the report --")
+    import tempfile
+    from click.testing import CliRunner
+    import main as cli
+
+    canned = {"indicator": "saved.example", "pivot_count": 1, "context_score": 0.2,
+              "ml_score": 0.2, "findings": [], "summary": "", "full_results": []}
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("display failed")
+
+    originals = (cli.run_agent, cli.build_metrics_table)
+    cli.run_agent = lambda *args, **kwargs: dict(canned)
+    cli.build_metrics_table = broken
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "run.json")
+            outcome = CliRunner().invoke(cli.run, ["-s", "saved.example", "-o", path])
+            saved = os.path.exists(path) and json.load(open(path)).get("indicator") == "saved.example"
+    finally:
+        cli.run_agent, cli.build_metrics_table = originals
+    check(saved and outcome.exception is not None,
+          f"a display failure still leaves the result on disk -> saved={saved}")
+
+
 def check_publication_gate(entries: dict) -> None:
     """
     A domain the chain discovered needs a source other than our own model
@@ -4070,6 +4144,8 @@ def main() -> int:
     check_wildcard_probe_off_by_default()
     check_model_abstains_without_nameservers()
     check_mcp_export_stays_in_exports()
+    check_untrusted_text_is_shown_not_obeyed()
+    check_cli_saves_before_drawing()
     check_malware_families()
     check_publication_gate(entries)
 

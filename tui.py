@@ -41,7 +41,7 @@ from textual.widgets import (
 )
 
 from config import ENV_PATH, PROJECT_ROOT
-from core.render import build_metrics_table, format_summary, get_risk_color
+from core.render import build_metrics_table, format_summary, get_risk_color, plain
 from core.stix_exporter import (
     build_pulse,
     parse_exclusions,
@@ -262,7 +262,8 @@ class IndicatorPicker(ModalScreen[str | None]):
             yield Label(f"[bold]Pivot from this result[/bold]  "
                         f"[dim]{len(self.indicators)} indicators[/dim]")
             yield ListView(*[
-                ListItem(Static(f"[dim]{kind:<8}[/dim]{value}"))
+                # Text, not markup: a candidate is whatever a source returned.
+                ListItem(Static(Text.assemble((f"{kind:<8}", "dim"), plain(value))))
                 for kind, value in self.indicators
             ], id="picker-list")
             yield Label("[dim]Enter to load into the seed field, Escape to cancel[/dim]")
@@ -723,7 +724,8 @@ class MainScreen(Screen):
         if cached:
             self._render_result(cached, replayed=True)
         else:
-            self.notify(f"No cached result for {seed}. Run it again.", severity="warning")
+            self.notify(f"No cached result for {plain(seed)}. Run it again.",
+                        severity="warning", markup=False)
 
     # -------------------------------------------------------------- investigate
 
@@ -748,7 +750,7 @@ class MainScreen(Screen):
 
         log = self.query_one("#results", RichLog)
         log.clear()
-        log.write(Text(f"Investigating {seed}\n", style=f"bold {ACCENT}"))
+        log.write(Text(f"Investigating {plain(seed)}\n", style=f"bold {ACCENT}"))
 
         self._investigate(seed, int(depth), deep)
 
@@ -875,7 +877,7 @@ class MainScreen(Screen):
 
         def _written(path: str | None) -> None:
             if path:
-                self.notify(f"Wrote {path} and its audit copy.")
+                self.notify(f"Wrote {plain(path)} and its audit copy.", markup=False)
 
         self.app.push_screen(ExportScreen(self.current_result), _written)
 

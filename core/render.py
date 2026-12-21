@@ -7,6 +7,7 @@
 # result without paying for the engine to load.
 
 from rich import box
+from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
@@ -38,6 +39,32 @@ RELEVANCE_STYLES = [
     ("COVERAGE GAP", "dim", "dim"),
 ]
 
+# Characters a terminal acts on rather than shows: C0 and C1 controls other
+# than tab and newline, and the bidirectional overrides that reorder a line.
+_UNSAFE = dict.fromkeys(
+    [c for c in range(0x20) if c not in (0x09, 0x0A)]
+    + list(range(0x7F, 0xA0)) + list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A))
+)
+
+
+def plain(value) -> str:
+    """Text a source, a target or a model wrote, with nothing a terminal acts on."""
+    return str(value).translate(_UNSAFE)
+
+
+def markup_safe(value) -> str:
+    """plain(), escaped so Rich shows any markup in it rather than obeying it."""
+    return escape(plain(value))
+
+
+def displayable(result: dict) -> dict:
+    """A copy of a result whose free text is safe to put on a screen."""
+    shown = dict(result)
+    shown["findings"] = [plain(f) for f in result.get("findings") or []]
+    if isinstance(result.get("summary"), str):
+        shown["summary"] = plain(result["summary"])
+    return shown
+
 
 def _shown(value, places: int = 4) -> float:
     """
@@ -68,8 +95,7 @@ def get_risk_color(risk_level: str) -> str:
 
 def format_summary(summary) -> Text:
     """Colours the section labels in the agent's structured summary."""
-    if not isinstance(summary, str):
-        summary = ""
+    summary = plain(summary) if isinstance(summary, str) else ""
 
     text = Text()
     for line in summary.strip().split("\n"):
@@ -110,7 +136,7 @@ def build_metrics_table(result: dict, verbose: bool = False) -> Table:
         table.add_row("Score", str(_shown(context_score)))
 
     if infrastructure and infrastructure != "unknown":
-        table.add_row("Infrastructure", infrastructure)
+        table.add_row("Infrastructure", markup_safe(infrastructure))
 
     # The score always decides the level now, so what this says is whether
     # anything argued with it. A dissent is the only thing the agent can still
@@ -205,10 +231,11 @@ def build_metrics_table(result: dict, verbose: bool = False) -> Table:
         # with nothing on screen to reconcile them.
         note = result.get("note")
         if note:
-            table.add_row("[dim]Note[/dim]", f"[dim]{note}[/dim]")
+            table.add_row("[dim]Note[/dim]", f"[dim]{markup_safe(note)}[/dim]")
 
         delta = _shown(context_score - ml_score)
-        table.add_row("[dim]Context modifier[/dim]", f"[dim]{delta:+} ({infrastructure})[/dim]")
+        table.add_row("[dim]Context modifier[/dim]",
+                      f"[dim]{delta:+} ({markup_safe(infrastructure)})[/dim]")
         table.add_row("[dim]Score-derived[/dim]", f"[dim]{score_level(result)}[/dim]")
         # What the summary says, and what it would have said. The first is the
         # engine's own verdict written back into the prose, not a second opinion.
@@ -230,17 +257,19 @@ def build_metrics_table(result: dict, verbose: bool = False) -> Table:
         for prefix, label_style, value_style, finding in relevance_hits[:5]:
             table.add_row(
                 f"[{label_style}]{prefix}[/{label_style}]",
-                f"[{value_style}]{finding[len(prefix) + 2:]}[/{value_style}]",
+                f"[{value_style}]{markup_safe(finding[len(prefix) + 2:])}[/{value_style}]",
             )
 
+    # Findings quote what sources returned, so they are escaped, never parsed.
     early_warnings = [f for f in findings if "EARLY WARNING" in f]
     if early_warnings:
         table.add_row("", "")
-        table.add_row("[bold red]EARLY WARNING[/bold red]", f"[red]{early_warnings[0]}[/red]")
+        table.add_row("[bold red]EARLY WARNING[/bold red]",
+                      f"[red]{markup_safe(early_warnings[0])}[/red]")
 
     ner_notes = [f for f in findings if "Threat actors mentioned" in f]
     if ner_notes:
-        table.add_row("[bold yellow]NER[/bold yellow]", f"[yellow]{ner_notes[0]}[/yellow]")
+        table.add_row("[bold yellow]NER[/bold yellow]", f"[yellow]{markup_safe(ner_notes[0])}[/yellow]")
 
     return table
 
@@ -261,9 +290,9 @@ def build_pivot_path(result: dict) -> Table | None:
         by = "rule, model failed" if d.get("fallback") else d.get("decided_by", "")
         # Text, not markup: indicators and the model's reason are untrusted.
         table.add_row(
-            str(d.get("after_pivot", "")),
-            Text(str(d.get("chosen") or "stop")),
-            by,
-            Text(str(d.get("fallback") or d.get("reason") or "")),
+            markup_safe(d.get("after_pivot", "")),
+            Text(plain(d.get("chosen") or "stop")),
+            markup_safe(by),
+            Text(plain(d.get("fallback") or d.get("reason") or "")),
         )
     return table

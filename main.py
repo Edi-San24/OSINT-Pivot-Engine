@@ -16,7 +16,8 @@ from core.agent import run_agent
 from core.stix_exporter import STIXExporter
 from config import VERSION
 from core.risk import resolve_risk_level
-from core.render import build_metrics_table, build_pivot_path, format_summary, get_risk_color
+from core.render import (build_metrics_table, build_pivot_path, displayable, format_summary,
+                         get_risk_color, markup_safe)
  
 console = Console()
  
@@ -172,7 +173,7 @@ def run(seed, depth, deep, agentic, output, export_stix, screen, verbose):
         "[bold white]OSINT PIVOT ENGINE[/bold white]\n"
         f"[cyan]── Autonomous Threat Intelligence · v{VERSION}[/cyan]\n"
         "[cyan]══════════════════════════════════════[/cyan]\n"
-        f"[dim]Seed: {seed}[/dim]"
+        f"[dim]Seed: {markup_safe(seed)}[/dim]"
     )
     console.print(banner)
  
@@ -188,6 +189,16 @@ def run(seed, depth, deep, agentic, output, export_stix, screen, verbose):
         progress.update(task, description="Investigation complete.")
  
     risk_level = resolve_risk_level(result)
+
+    # Saved before anything is drawn, so a failure on screen cannot lose a run
+    # that has already spent its quota.
+    if output:
+        with open(output, "w") as f:
+            json.dump(result, f, indent=2, default=str)
+
+    # From here the result is only shown. What sources and targets wrote may
+    # carry markup or terminal control codes, and the saved copy keeps them.
+    result = displayable(result)
     risk_color = get_risk_color(risk_level)
  
     table = build_metrics_table(result, verbose=verbose)
@@ -206,15 +217,13 @@ def run(seed, depth, deep, agentic, output, export_stix, screen, verbose):
     ))
  
     if output:
-        with open(output, "w") as f:
-            json.dump(result, f, indent=2, default=str)
-        console.print(f"\n[green]Results saved to {output}[/green]")
+        console.print(f"\n[green]Results saved to {markup_safe(output)}[/green]")
  
     if export_stix:
         exporter = STIXExporter()
         path = exporter.export(result, export_stix)
         if path:
-            console.print(f"\n[green]STIX 2.1 bundle exported to {path}[/green]")
+            console.print(f"\n[green]STIX 2.1 bundle exported to {markup_safe(path)}[/green]")
         else:
             console.print("\n[red]STIX export failed — no results to export.[/red]")
  
