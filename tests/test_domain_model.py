@@ -1246,6 +1246,40 @@ def check_dns_silence_is_not_an_answer() -> None:
           f"an unanswered reverse lookup is an error, not 'no PTR' -> {sorted(reverse)}")
 
 
+def check_mcp_pivot_budget() -> None:
+    """
+    The MCP server stops running investigations once its pivot budget is spent,
+    and cuts the depth of the last one to what is left.
+    """
+    print("\n-- the MCP server keeps to a pivot budget --")
+    import types
+    import mcp_server
+
+    depths = []
+    fake_config = types.SimpleNamespace(MAX_PIVOT_DEPTH=3)
+
+    def run_agent(seed, deep=False, agentic=False):
+        depths.append(fake_config.MAX_PIVOT_DEPTH)
+        return {"indicator": seed, "pivot_count": fake_config.MAX_PIVOT_DEPTH,
+                "full_results": [], "visited": [seed]}
+
+    engine = {"config": fake_config, "run_agent": run_agent, "resolve_risk_level": lambda r: "LOW"}
+    saved = (mcp_server._engine, getattr(mcp_server, "MAX_PIVOTS", None),
+             getattr(mcp_server, "_pivots_run", None), dict(mcp_server._INVESTIGATIONS))
+    mcp_server._engine = lambda: engine
+    mcp_server.MAX_PIVOTS, mcp_server._pivots_run = 7, 0
+    try:
+        answers = [mcp_server.investigate(f"seed{i}.example.com", depth=3) for i in range(4)]
+    finally:
+        mcp_server._engine = saved[0]
+        mcp_server.MAX_PIVOTS, mcp_server._pivots_run = saved[1], saved[2]
+        mcp_server._INVESTIGATIONS.clear()
+        mcp_server._INVESTIGATIONS.update(saved[3])
+    check(depths == [3, 3, 1], f"it runs until the budget, cutting the last to what is left -> {depths}")
+    check("budget" in str(answers[3].get("error", "")) and answers[2].get("pivot_budget_left") == 0,
+          f"then refuses, and said how much was left -> {answers[3].get('error', 'ran')[:60]}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4584,6 +4618,7 @@ def main() -> int:
     check_otx_pulses_need_backing()
     check_hosting_provider_earns_no_discount()
     check_dns_silence_is_not_an_answer()
+    check_mcp_pivot_budget()
     check_malware_families()
     check_publication_gate(entries)
 

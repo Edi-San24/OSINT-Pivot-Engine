@@ -75,5 +75,12 @@ LIVE_DNS = os.getenv("LIVE_DNS", "seed").strip().lower()
 if LIVE_DNS not in ("seed", "all", "off"):
     LIVE_DNS = "seed"
 
+# Pivots one MCP server process runs in total before it refuses more. Its caller
+# is a model reading investigation text, which injected text could set looping.
+try:
+    MCP_MAX_PIVOTS = max(1, int(os.getenv("MCP_MAX_PIVOTS", "75")))
+except ValueError:
+    MCP_MAX_PIVOTS = 75
+
 # Output settings
 DEFAULT_OUTPUT_FORMAT = "terminal" # options: terminal, json, csv

@@ -228,6 +228,8 @@ For Claude Code and Claude Desktop. `.mcp.json` is included and uses relative pa
 
 Raw source data is cached rather than handed back, so digging into the detail never spends your API quota twice.
 
+The server runs at most 75 pivots before it stops, so a client stuck calling `investigate` cannot drain your quota. Restart it, or set `MCP_MAX_PIVOTS`, to run more.
+
 ---
 
 ## Development

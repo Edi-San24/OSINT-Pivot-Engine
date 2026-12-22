@@ -23,7 +23,7 @@ from mcp.server import MCPServer
 
 # config is cheap to import (no engine, no STIX bundle), so it is safe here.
 # The heavy imports stay behind _engine().
-from config import VERSION
+from config import MCP_MAX_PIVOTS, VERSION
 
 mcp = MCPServer(
     name="osint-pivot-engine",
@@ -45,6 +45,11 @@ mcp = MCPServer(
 # Completed investigations keyed by seed, so raw drill-down and STIX export do
 # not have to re-run a slow, rate-limited pivot chain.
 _INVESTIGATIONS: dict[str, dict] = {}
+
+# Pivots this process has run, against its budget. Every investigate() call
+# spends quota, so a client that keeps calling it is stopped here.
+MAX_PIVOTS = MCP_MAX_PIVOTS
+_pivots_run = 0
 
 
 def _cache_key(seed: str) -> str:
@@ -161,7 +166,8 @@ def investigate(seed: str, depth: int = 3, deep: bool = False,
     and returns an analyst-facing summary.
 
     Takes 15-40 seconds and consumes rate-limited API quota, so call it once
-    per indicator. Raw connector payloads are omitted from the response because
+    per indicator. The server runs a fixed budget of pivots in total and cuts
+    the depth of a call to what is left. Raw connector payloads are omitted from the response because
     they run to tens of thousands of tokens; use get_raw_pivot_data() when you
     need to inspect a specific source.
 
@@ -178,18 +184,26 @@ def investigate(seed: str, depth: int = 3, deep: bool = False,
             the evidence collected, can differ between runs. Each choice and
             its reason is returned under pivot_decisions.
     """
+    global _pivots_run
+    remaining = MAX_PIVOTS - _pivots_run
+    if remaining <= 0:
+        return {"seed": seed, "error": (
+            f"This server has run its budget of {MAX_PIVOTS} pivots, so it runs no more "
+            "investigations until the analyst restarts it or raises MCP_MAX_PIVOTS.")}
     engine = _engine()
     config = engine["config"]
 
     original_depth = config.MAX_PIVOT_DEPTH
     try:
-        config.MAX_PIVOT_DEPTH = max(1, min(int(depth), 10))
+        config.MAX_PIVOT_DEPTH = max(1, min(int(depth), 10, remaining))
         with contextlib.redirect_stdout(sys.stderr):
             result = engine["run_agent"](seed, deep=deep, agentic=agentic)
     except Exception as e:
+        _pivots_run += 1
         return {"seed": seed, "error": f"{type(e).__name__}: {e}"}
     finally:
         config.MAX_PIVOT_DEPTH = original_depth
+    _pivots_run += max(1, int(result.get("pivot_count") or 0))
 
     _INVESTIGATIONS[_cache_key(seed)] = result
     # Reached only through a licensed source, so never shown to the model client.
@@ -204,6 +218,7 @@ def investigate(seed: str, depth: int = 3, deep: bool = False,
         "infrastructure_type": result.get("infrastructure_type", "unknown"),
         "context_note": result.get("context_note", ""),
         "pivots_run": result.get("pivot_count", 0),
+        "pivot_budget_left": max(0, MAX_PIVOTS - _pivots_run),
         "indicators_investigated": [v for v in result.get("visited", []) if v not in withheld],
         "planner": result.get("planner", "rule"),
         "pivot_decisions": [
