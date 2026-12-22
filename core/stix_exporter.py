@@ -360,6 +360,10 @@ def _is_under(name: str, parents: set[str]) -> bool:
 # kept only briefly, so an outage costs one timeout per neighbour and a later
 # export asks again.
 UNANSWERED_RETRY_SECONDS = 300
+
+# Co-tenants few enough to be an operator's own decoys. One planted name costs a
+# few dollars, so an exclusion resting on this many asks the analyst to look.
+THIN_TENANCY = 2
 _TENANT_VERDICTS: dict[str, tuple[bool | None, float]] = {}
 
 
@@ -872,6 +876,7 @@ def select_indicators(investigations: list[dict]) -> tuple[list[dict], list[dict
                     continue
                 if tenants:
                     unchecked = _unchecked(tenants)
+                    thin = len(tenants) <= THIN_TENANCY
                     excluded.append({
                         "indicator": name,
                         "reason": (
@@ -880,9 +885,12 @@ def select_indicators(investigations: list[dict]) -> tuple[list[dict], list[dict
                             + (f"; {len(unchecked)} of them could not be checked against "
                                f"ThreatFox or URLhaus and are protected by default"
                                if unchecked else "")
+                            + ("; so few that they may be the operator's own names, so "
+                               "check them before trusting this" if thin else "")
                         ),
                         "co_hosted": tenants[:10],
                         "unchecked": unchecked[:10],
+                        **({"thin_tenancy": True} if thin else {}),
                     })
                     continue
 

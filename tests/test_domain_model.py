@@ -1280,6 +1280,39 @@ def check_mcp_pivot_budget() -> None:
           f"then refuses, and said how much was left -> {answers[3].get('error', 'ran')[:60]}")
 
 
+def check_thin_tenancy_asks_for_a_look() -> None:
+    """
+    An unlisted address is still withheld when it has co-tenants, but when they
+    number one or two, the shape a planted decoy takes, the audit says so.
+    """
+    print("\n-- an address withheld on one or two co-tenants asks for a look --")
+    from core import stix_exporter as sx
+
+    def run(tenant_count):
+        records = [{"domain": f"tenant{n}.example.net"} for n in range(tenant_count)]
+        return {"indicator": "77.88.99.111", "risk_level": "HIGH", "visited": ["77.88.99.111"],
+                "full_results": [{"indicator": "77.88.99.111", "type": "ipv4", "results": {
+                    "passivedns": {"records": records},
+                    "threatfox": {"found": False}, "urlhaus": {"found": False}}}]}
+
+    def withheld(tenant_count):
+        _, excluded = sx.select_indicators([run(tenant_count)])
+        return next((e for e in excluded if e["indicator"] == "77.88.99.111"), {})
+
+    saved = sx._is_known_malicious
+    sx._is_known_malicious = lambda name: False
+    try:
+        thin, busy = withheld(1), withheld(10)
+    finally:
+        sx._is_known_malicious = saved
+    check(thin.get("reason", "").startswith("shared hosting") and thin.get("thin_tenancy") is True
+          and "operator's own names" in thin.get("reason", ""),
+          f"one co-tenant still withholds it, and the audit asks for a look -> {thin.get('reason', '')[-70:]}")
+    check(busy.get("reason", "").startswith("shared hosting") and "thin_tenancy" not in busy
+          and "operator's own" not in busy.get("reason", ""),
+          "a busy shared host is withheld without the note")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4619,6 +4652,7 @@ def main() -> int:
     check_hosting_provider_earns_no_discount()
     check_dns_silence_is_not_an_answer()
     check_mcp_pivot_budget()
+    check_thin_tenancy_asks_for_a_look()
     check_malware_families()
     check_publication_gate(entries)
 
