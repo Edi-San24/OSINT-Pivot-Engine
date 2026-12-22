@@ -73,6 +73,25 @@ DOMAIN_MODEL_TAG = "v2d"
 # Order of the levels, for choosing the stronger of two readings.
 LEVEL_RANK = {"UNKNOWN": -1, "LOW": 0, "MEDIUM": 1, "HIGH": 2}
 
+# VirusTotal engines that must flag a domain before the model reads its OTX
+# pulses, when no curated feed lists it. Two, so no single engine decides.
+OTX_CORROBORATING_DETECTIONS = 2
+
+
+def otx_corroborated(pivot_result: dict) -> bool:
+    """Whether a curated feed or enough VirusTotal engines back an indicator."""
+    results = pivot_result.get("results") or {}
+
+    def block(name: str) -> dict:
+        value = results.get(name)
+        return value if isinstance(value, dict) else {}
+
+    detections = block("virustotal").get("malicious_votes") or 0
+    return (block("threatfox").get("found") is True
+            or block("urlhaus").get("found") is True
+            or (isinstance(detections, (int, float))
+                and detections >= OTX_CORROBORATING_DETECTIONS))
+
 
 class ConfidenceScorer:
     """
@@ -187,6 +206,16 @@ class ConfidenceScorer:
             return {**evidence, "model": f"domain_{DOMAIN_MODEL_TAG}",
                     "model_abstained": True, "features_used": features}
 
+        # Anyone can publish an OTX pulse, and the model reads even one as strong
+        # evidence. It reads them only where a curated feed or enough VirusTotal
+        # engines agree; otherwise they count as feed evidence alone.
+        otx_unread = bool(features.get("otx_pulse_count")) and not otx_corroborated(pivot_result)
+        if otx_unread:
+            row = pd.DataFrame([{**features, "otx_pulse_count": 0}])
+        otx_note = ("The model did not read its OTX pulses, since neither a curated "
+                    "feed nor two VirusTotal engines back them and anyone can publish one. "
+                    if otx_unread else "")
+
         # Columns come from each model rather than from FEATURE_COLUMNS. The two
         # drifted when FEATURE_COLUMNS grew to 14 while the IP model stayed at
         # the 7 it was fitted on, and every infrastructure score raised
@@ -218,9 +247,10 @@ class ConfidenceScorer:
             evidence["note"] = (
                 f"Feed evidence overrode the model, which scored "
                 f"{confidence_score:.4f} on infrastructure alone. "
-                + evidence.get("note", "")
+                + otx_note + evidence.get("note", "")
             )
             evidence["unfamiliar"] = unfamiliar
+            evidence["otx_unread"] = otx_unread
             return evidence
 
         # The measured meaning of the band, so the score reads as the model's
@@ -234,13 +264,17 @@ class ConfidenceScorer:
         fields["band_precision"] = DOMAIN_BAND_PRECISION.get(fields["risk_level"])
         fields["band_base_rate"] = BASE_RATES["domain"]
 
-        return {
+        result = {
             "confidence_score": round(float(confidence_score), 4),
             "unfamiliar": unfamiliar,
             "model": f"domain_{DOMAIN_MODEL_TAG}",
             **fields,
             "features_used": features,
+            "otx_unread": otx_unread,
         }
+        if otx_note:
+            result["note"] = otx_note.strip()
+        return result
 
     def _unfamiliar(self, matrix) -> bool | None:
         """
@@ -611,6 +645,11 @@ class ConfidenceScorer:
 
         detections = vt.get("malicious_votes", 0) or 0
         pulses = otx.get("pulse_count") or 0
+        # Counted by author where the lookup says how many there were, since one
+        # account publishing five pulses is one opinion. Older results carry
+        # only the pulse count.
+        authors = otx.get("distinct_authors")
+        otx_weight = authors if isinstance(authors, int) else pulses
 
         # URLhaus scales an address by how many malicious URLs it carries, but
         # a URL pivot asks query_url about the exact URL and that response has
@@ -628,7 +667,7 @@ class ConfidenceScorer:
             "threatfox": (tf.get("max_confidence") or 0) / 100 if tf.get("found") else 0.0,
             "urlhaus": urlhaus_signal,
             "virustotal": min(detections / self.IP_DETECTION_FULL_MARKS, 1.0),
-            "otx": min(pulses / 5, 1.0),
+            "otx": min(otx_weight / 5, 1.0),
         }
 
         # Noisy-OR over the sources that answered. A source that answered with

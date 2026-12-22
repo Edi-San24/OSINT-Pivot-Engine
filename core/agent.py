@@ -1140,6 +1140,12 @@ def apply_context(state: AgentState) -> AgentState:
             "trained on, so read its model score with caution. Feed evidence, where "
             "present, is unaffected."
         )
+    if raw.get("otx_unread"):
+        state["findings"].append(
+            f"{pivot_result.get('indicator', '')}: the domain model did not read its "
+            "OTX pulses, since neither a curated feed nor two VirusTotal engines back "
+            "them and anyone can publish one. They still count as feed evidence."
+        )
 
     # The scorers say UNKNOWN when they had nothing, but only confidence_score
     # propagates from here, so that verdict was being dropped. Either way the

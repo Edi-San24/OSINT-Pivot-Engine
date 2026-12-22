@@ -140,13 +140,15 @@ Every investigation ends with a score and a HIGH / MEDIUM / LOW label. Here is w
 
 | label | domains | what to do |
 |---|---|---|
-| **HIGH** | 85% were malicious | Act on it. |
-| **MEDIUM** | 32% | The tool is unsure. Look yourself. |
+| **HIGH** | 91% were malicious | Act on it. |
+| **MEDIUM** | 34% | The tool is unsure. Look yourself. |
 | **LOW** | 20% | Nothing alarming found. **Not the same as safe.** |
 
-Read that as "out of every 100 domains this tool called HIGH, 85 really were malicious."
+Read that as "out of every 100 domains this tool called HIGH, 91 really were malicious."
 
 The model only scores a domain with nameservers of its own. A subdomain, or a domain that no longer resolves, is scored from feed evidence like an address, because the training set holds that shape almost only on the malicious side. So is a name the chain reached, since only the seed is resolved live.
+
+Anyone can publish an OTX pulse, so the model reads a domain's pulses only when a curated feed or two VirusTotal engines also flag it. Otherwise pulses count as feed evidence, by author rather than by pulse, so one account publishing many pulses counts once.
 
 **Addresses, hashes, threat groups and malware families** are scored from evidence instead, not by a model. The score tells you how much corroboration exists and from where, and the output names which sources answered. A source with nothing to report leaves the score alone rather than voting the indicator innocent.
 
@@ -156,13 +158,15 @@ The model only scores a domain with nameservers of its own. A subdomain, or a do
 
 **There is no model for IP addresses, on purpose.** There was one, and it was retired after it turned out to be measuring the wrong thing entirely. See the technical detail below if you want the post-mortem.
 
-### Two things it reliably gets wrong
+### Where it falls short
 
 **A hacked legitimate website slips past.** If someone breaks into a real company's site and serves malware from it, the site itself still looks completely normal: registered years ago, real mail server, stable DNS. The tool reads that shape and says it is fine. It never looks at what the page is actually serving.
 
 **Bulk hosting gets over-flagged.** Cheap shared hosting looks like attacker infrastructure because attackers use cheap shared hosting. A legitimate hosting provider can come back MEDIUM.
 
 Both are pinned in the test suite so a future change cannot quietly make them worse.
+
+**A careful operator stays LOW for free.** The model reads how a domain is set up, and setting one up like a business (several nameservers, a mail server) costs nothing. It catches careless infrastructure; the feeds catch the rest. So LOW never clears a domain.
 
 <details>
 <summary>The technical detail, if you want it</summary>

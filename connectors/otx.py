@@ -142,6 +142,9 @@ class OTXConnector:
                     for v in (data.get("validation") or [])
                 ],
                 "pulse_count": len(external),
+                # Over every pulse, not the five kept below. Pulses with no
+                # readable author count as one author together.
+                "distinct_authors": len({self._pulse_author(p) for p in external}),
                 "pulse_count_including_own": pulse_info.get("count", 0),
                 "own_pulse_count": len(own),
                 "own_pulses": [p.get("name", "unknown") for p in own],

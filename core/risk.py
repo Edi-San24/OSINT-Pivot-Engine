@@ -33,8 +33,9 @@ DEFAULT_THRESHOLDS = (0.7, 0.4)
 
 # What each band was measured to mean for the domain model on the domains it
 # scores, those with nameservers of their own, out-of-fold across eight
-# resampled 5-fold splits of the published training set: HIGH 85.0% +/- 2.9,
-# MEDIUM 31.6% +/- 5.7, LOW 20.3% +/- 1.1 actually malicious.
+# resampled 5-fold splits of the published training set, with OTX pulses read
+# only where a curated feed or two VirusTotal engines back them: HIGH 91.0%
+# +/- 3.0, MEDIUM 34.2% +/- 5.2, LOW 20.4% +/- 0.8 actually malicious.
 #
 # LOW is the one to read carefully. One in five indicators scored LOW is
 # malicious, and no threshold repairs that — even below 0.10 the rate is still
@@ -52,7 +53,7 @@ DEFAULT_THRESHOLDS = (0.7, 0.4)
 # unsure rather than leaning malicious. The base rate of domains an analyst
 # actually investigates differs, so read them as the model's discrimination, not
 # as a population probability.
-DOMAIN_BAND_PRECISION = {"HIGH": 0.85, "MEDIUM": 0.32, "LOW": 0.20}
+DOMAIN_BAND_PRECISION = {"HIGH": 0.91, "MEDIUM": 0.34, "LOW": 0.20}
 
 # Retired with the IP model it described. Addresses are scored from evidence by
 # ConfidenceScorer.score_ip, not by a model, so there is no band to measure.

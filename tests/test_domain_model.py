@@ -1082,6 +1082,95 @@ def check_live_dns_seed_only() -> None:
           f"provenance records which pivots resolved live -> {recorded}")
 
 
+def check_otx_pulses_need_backing() -> None:
+    """
+    The domain model reads OTX pulses only where a curated feed or two
+    VirusTotal engines back them, and feed evidence counts pulses by author.
+    Anyone can publish a pulse, so one account cannot frame an indicator.
+    """
+    print("\n-- OTX pulses move a score only with backing, and count by author --")
+    import types
+    import core.agent as agent
+    import connectors.otx as otx_mod
+
+    class PulseModel:
+        feature_names_in_ = ["domain_age_days", "nameserver_count", "otx_pulse_count",
+                             "domain_age_known"]
+
+        def predict_proba(self, matrix):
+            read = float(matrix["otx_pulse_count"].iloc[0]) > 0
+            return [[0.05, 0.95]] if read else [[0.95, 0.05]]
+
+    scorer = ConfidenceScorer()
+    scorer.domain_gb, scorer.domain_familiarity = PulseModel(), None
+
+    def results(**feeds):
+        base = {"whois": {"creation_date": "2010-01-01"},
+                "dns": {"resolves": True, "a": ["192.0.2.10"], "mx": [],
+                        "nameservers": ["ns1.example.net", "ns2.example.net"]},
+                "virustotal": {"malicious_votes": 0, "harmless_votes": 60},
+                "threatfox": {"found": False}, "urlhaus": {"found": False},
+                "otx": {"pulse_count": 1, "distinct_authors": 1}}
+        return {**base, **{name: {**base.get(name, {}), **value} for name, value in feeds.items()}}
+
+    def domain(**feeds):
+        return scorer.score_any({"indicator": "victim.example.com", "type": "domain",
+                                 "results": results(**feeds)})
+
+    framed = domain()
+    check(framed.get("risk_level") == "LOW" and framed.get("otx_unread") is True,
+          f"one unbacked pulse leaves a legitimate domain where it was -> "
+          f"{framed.get('risk_level')} {framed.get('confidence_score')}")
+    check(domain(virustotal={"malicious_votes": 1}).get("otx_unread") is True,
+          "one VirusTotal engine is not backing enough")
+    for label, feeds in (("ThreatFox", {"threatfox": {"found": True, "max_confidence": 50}}),
+                         ("URLhaus", {"urlhaus": {"found": True, "url_count": 1}}),
+                         ("two VirusTotal engines", {"virustotal": {"malicious_votes": 2}})):
+        backed = domain(**feeds)
+        check(backed.get("otx_unread") is False and backed.get("confidence_score") == 0.95,
+              f"with {label} agreeing, the model reads the pulses -> {backed.get('confidence_score')}")
+
+    def address(otx):
+        return scorer.score_any({"indicator": "77.88.99.111", "type": "ipv4", "results": {
+            "virustotal": {"malicious_votes": 0, "harmless_votes": 60},
+            "threatfox": {"found": False}, "urlhaus": {"found": False}, "otx": otx}})
+
+    one_account = address({"pulse_count": 5, "distinct_authors": 1})
+    five_accounts = address({"pulse_count": 5, "distinct_authors": 5})
+    check(one_account.get("risk_level") == "LOW" and five_accounts.get("risk_level") == "MEDIUM",
+          f"feed evidence counts authors, not pulses -> one account "
+          f"{one_account.get('confidence_score')}, five {five_accounts.get('confidence_score')}")
+    check(address({"pulse_count": 5}).get("risk_level") == "MEDIUM",
+          "a result saved before authors were counted reads as it did")
+
+    pulses = ([{"name": f"p{i}", "author": {"username": "ab"[i % 2]}} for i in range(8)]
+              + [{"name": "mine", "author": {"username": "me"}}])
+    saved_get = otx_mod.requests.get
+    otx_mod.requests.get = lambda *args, **kwargs: types.SimpleNamespace(
+        raise_for_status=lambda: None,
+        json=lambda: {"pulse_info": {"count": len(pulses), "pulses": pulses}, "validation": []})
+    try:
+        connector = otx_mod.OTXConnector()
+        connector._username = "me"
+        looked_up = connector.query_indicator("victim.example.com", "domain")
+    finally:
+        otx_mod.requests.get = saved_get
+    check(looked_up.get("distinct_authors") == 2 and looked_up.get("pulse_count") == 8
+          and len(looked_up.get("pulses") or []) == 5,
+          f"authors are counted over every pulse, never the analyst's own -> "
+          f"{looked_up.get('distinct_authors')} of {looked_up.get('pulse_count')}")
+
+    saved_scorer = agent.scorer
+    agent.scorer = scorer
+    try:
+        state = agent.apply_context({"seed": "victim.example.com", "findings": [], "pivot_results": [
+            {"indicator": "victim.example.com", "type": "domain", "results": results()}]})
+    finally:
+        agent.scorer = saved_scorer
+    check(any("did not read its OTX pulses" in f for f in state.get("findings", [])),
+          "the report says when the model left pulses unread")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4417,6 +4506,7 @@ def main() -> int:
     check_tor_exit_from_the_list()
     check_summary_prompt_is_bounded()
     check_live_dns_seed_only()
+    check_otx_pulses_need_backing()
     check_malware_families()
     check_publication_gate(entries)
 
