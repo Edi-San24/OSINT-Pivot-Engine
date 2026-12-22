@@ -949,6 +949,139 @@ def check_publication_gate(entries: dict) -> None:
           f"and names the domain it belongs to -> {dropped.get('a' * 40, '')[:52]}")
 
 
+def check_live_dns_seed_only() -> None:
+    """
+    Only the seed and a seed URL's host resolve live by default. A chained name
+    or address asks no nameserver, and its skipped lookup reads as unknown,
+    never as a name with no records.
+    """
+    print("\n-- live DNS runs for the seed only, and a skipped lookup is unknown --")
+    import os
+    import types
+    import config
+    import core.agent as agent
+    import core.executor as ex
+    from core.features import extract_features, WILDCARD_UNKNOWN
+    from core.provenance import stamp
+
+    lookups = []
+
+    class RecordingDNS:
+        def query_domain(self, name, probe_wildcard=None):
+            lookups.append(name)
+            return {"indicator": name, "source": "dns", "resolves": True, "a": ["192.0.2.10"],
+                    "aaaa": [], "cname": [], "nameservers": ["ns1.example.net"], "mx": [],
+                    "txt": [], "spf": {}, "wildcard": {"checked": False}}
+
+        def query_ip(self, ip):
+            lookups.append(ip)
+            return {"indicator": ip, "source": "dns", "ptr": ["host.example.net"],
+                    "has_reverse": True}
+
+    executor = ex.PivotExecutor.__new__(ex.PivotExecutor)
+    executor.dns, executor.dnsdb, executor.domaintools = RecordingDNS(), None, None
+    executor._expand_family = lambda results: None
+    executor._certificate_fallback = lambda results: None
+    executor._resolution_fallback = lambda domain, results: None
+    executor.vt = types.SimpleNamespace(query_resolutions=lambda *args, **kwargs: {})
+
+    def pivot(mode, indicator, chained):
+        config.LIVE_DNS = mode
+        lookups.clear()
+        try:
+            result = executor.run(indicator, chained=chained)
+        except TypeError as e:
+            return {"results": {"dns": {"error": f"TypeError: {e}"}}}, ["not run"]
+        return result, list(lookups)
+
+    saved_run, saved_mode = ex._run_parallel, getattr(config, "LIVE_DNS", None)
+    if "LIVE_DNS" not in os.environ:
+        check(saved_mode == "seed", f"the default is seed -> {saved_mode}")
+    ex._run_parallel = lambda tasks, *args, **kwargs: {
+        name: (fn() if name == "dns" else {}) for name, fn in tasks.items()}
+    try:
+        seed, asked = pivot("seed", "seed.example.com", chained=False)
+        check(asked == ["seed.example.com"] and seed["results"]["dns"].get("a"),
+              f"the seed resolves live -> {asked}")
+        chained, asked = pivot("seed", "chained.example.net", chained=True)
+        dns = chained["results"].get("dns") or {}
+        check(asked == [] and dns.get("skipped") is True
+              and dns.get("reason") == "live DNS runs for the seed only",
+              f"a chained name asks no nameserver and says why -> {asked}, {dns}")
+        address, asked = pivot("seed", "198.51.100.7", chained=True)
+        check(asked == [] and (address["results"].get("dns") or {}).get("skipped") is True,
+              f"a chained address gets no reverse lookup -> {asked}")
+        _, asked = pivot("seed", "198.51.100.7", chained=False)
+        check(asked == ["198.51.100.7"], f"a seed address still gets one -> {asked}")
+        _, asked = pivot("all", "chained.example.net", chained=True)
+        check(asked == ["chained.example.net"], f"LIVE_DNS=all resolves chained names -> {asked}")
+        off, asked = pivot("off", "seed.example.com", chained=False)
+        check(asked == [] and (off["results"].get("dns") or {}).get("reason") == "live DNS is off",
+              f"LIVE_DNS=off resolves not even the seed -> {asked}")
+    finally:
+        ex._run_parallel = saved_run
+        config.LIVE_DNS = saved_mode
+
+    reached = getattr(agent, "_reached_by_chain", None)
+    cases = [("seed.example.com", "seed.example.com", False),
+             ("seed.example.com", "chained.example.net", True),
+             ("http://lure.example.org:8080/x", "lure.example.org", False),
+             ("http://lure.example.org/x", "198.51.100.7", True),
+             ("http://[broken/x", "chained.example.net", True)]
+    got = [reached(s, i) if reached else None for s, i, _ in cases]
+    check(got == [want for _, _, want in cases],
+          f"the seed and a seed URL's host count as the seed -> {got}")
+
+    passed = []
+    saved_executor = agent.executor
+    agent.executor = types.SimpleNamespace(
+        run=lambda current, deep=False, chained=None: passed.append((current, chained)) or
+        {"indicator": current, "type": "domain", "results": {}})
+    state = {"seed": "seed.example.com", "current_seed": "seed.example.com", "deep": False,
+             "pivot_results": [], "pivot_count": 0, "visited": [], "pivot_queue": [],
+             "candidate_origins": {}, "licensed_only": set(), "findings": []}
+    try:
+        agent.run_pivot(state)
+        state["current_seed"] = "chained.example.net"
+        agent.run_pivot(state)
+    finally:
+        agent.executor = saved_executor
+    check(passed == [("seed.example.com", False), ("chained.example.net", True)],
+          f"the loop marks which pivots the chain reached -> {passed}")
+
+    skipped = {"indicator": "chained.example.net", "type": "domain", "results": {
+        "dns": {"source": "dns", "skipped": True, "reason": "live DNS runs for the seed only"}}}
+    findings = agent.extract_findings(skipped)
+    check(any("not resolved live" in f for f in findings)
+          and not any("does not currently resolve" in f for f in findings),
+          f"the finding says it was not asked, never that it does not resolve -> {findings}")
+    origins = {}
+    check(agent.extract_new_indicators(skipped, [], origins=origins) == [],
+          "a skipped lookup offers no candidates")
+    features = extract_features(skipped)
+    check(features.get("nameserver_count") == 0
+          and features.get("has_wildcard_dns") == WILDCARD_UNKNOWN,
+          f"the model reads unknown, not a probed zone -> {features.get('has_wildcard_dns')}")
+
+    class StubModel:
+        feature_names_in_ = ["domain_age_days", "nameserver_count", "has_mx", "domain_age_known"]
+
+        def predict_proba(self, matrix):
+            return [[0.05, 0.95]]
+
+    scorer = ConfidenceScorer()
+    scorer.domain_gb, scorer.domain_familiarity = StubModel(), None
+    scored = scorer.score_any({**skipped, "results": {**skipped["results"],
+                                                      "whois": {"creation_date": "2010-01-01"}}})
+    check(scored.get("model_abstained") is True
+          and str(scored.get("note", "")).startswith("Live DNS did not run"),
+          f"the model abstains and says the lookup was not asked -> {scored.get('note', '')[:60]}")
+
+    recorded = (stamp({"full_results": []}).get("provenance") or {}).get("live_dns")
+    check(recorded in ("seed", "all", "off") and recorded == getattr(config, "LIVE_DNS", None),
+          f"provenance records which pivots resolved live -> {recorded}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -3934,7 +4067,7 @@ def check_malformed_answers_are_contained() -> None:
              "risk_thresholds": list(DEFAULT_THRESHOLDS), "summary_failed": False}
 
     saved_run, saved_depth = agent.executor.run, config.MAX_PIVOT_DEPTH
-    agent.executor.run = lambda indicator, deep=False, port=None: copy.deepcopy(bad)
+    agent.executor.run = lambda indicator, deep=False, port=None, chained=False: copy.deepcopy(bad)
     config.MAX_PIVOT_DEPTH = 3
     raised = None
     try:
@@ -4283,6 +4416,7 @@ def main() -> int:
     check_cli_saves_before_drawing()
     check_tor_exit_from_the_list()
     check_summary_prompt_is_bounded()
+    check_live_dns_seed_only()
     check_malware_families()
     check_publication_gate(entries)
 

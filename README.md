@@ -27,6 +27,7 @@ Four of the investigations it produced are written up in [docs/INVESTIGATIONS.md
 - **Looks up threat groups by name.** Search "Lazarus Group" and get their known techniques and aliases from MITRE ATT&CK, plus samples of their malware currently circulating. It skips ordinary Windows tools like `netsh` that attackers borrow, so you don't waste lookups on them
 - **Scores what it finds**, using a model suited to the indicator type, adjusted for how things connect to each other and how recently they were seen. Shared infrastructure like CDNs and Tor exits gets marked down, since plenty of innocent traffic lives there
 - **Says "I don't know" when it doesn't.** If no source has ever seen an indicator, you get `UNKNOWN`, not `LOW`. A lookup that failed is never quietly reported as a clean result
+- **Stays passive.** It asks third-party sources and never contacts the infrastructure it investigates. The one exception is a live DNS lookup of the indicator you start from, which reaches that name's own nameservers; set `LIVE_DNS=off` to skip it. Names the chain reaches are not resolved live unless you set `LIVE_DNS=all`, because an operator can plant a name that only an investigator would ever look up
 - **Won't get bystanders blocked.** When you export findings to share, it holds back addresses that host innocent sites alongside the bad one, and writes down what it held back and why
 - **Doesn't invent anything.** The findings are copied out of what each source actually returned, not generated, so the tool adds no guesswork of its own. Run the same indicator next week and the numbers may differ, but that is because the sources changed, not because the tool changed its mind. Only the closing summary is AI-written
 
@@ -67,7 +68,7 @@ Nothing in that loop is AI-driven. Ordinary code decides which lookup to run nex
 | Shodan | Open ports, banners, hosting ASN, exposed services |
 | Censys / crt.sh | Certificate transparency, subdomain discovery, geolocation, ASN |
 | PassiveDNS (Mnemonic) | Historical resolution, IP-to-domain and domain-to-IP |
-| Live DNS | Current A/MX/NS records and wildcard-zone detection |
+| Live DNS | Current A/MX/NS/TXT records of the seed, or of every pivot with `LIVE_DNS=all` |
 | RDAP | Registration date and registrar, structured, no key required |
 | WHOIS | Port-43 fallback for ccTLDs with no RDAP service |
 | MalwareBazaar | Hash triage, family classification, sample clustering |
@@ -145,7 +146,7 @@ Every investigation ends with a score and a HIGH / MEDIUM / LOW label. Here is w
 
 Read that as "out of every 100 domains this tool called HIGH, 85 really were malicious."
 
-The model only scores a domain with nameservers of its own. A subdomain, or a domain that no longer resolves, is scored from feed evidence like an address, because the training set holds that shape almost only on the malicious side.
+The model only scores a domain with nameservers of its own. A subdomain, or a domain that no longer resolves, is scored from feed evidence like an address, because the training set holds that shape almost only on the malicious side. So is a name the chain reached, since only the seed is resolved live.
 
 **Addresses, hashes, threat groups and malware families** are scored from evidence instead, not by a model. The score tells you how much corroboration exists and from where, and the output names which sources answered. A source with nothing to report leaves the score alone rather than voting the indicator innocent.
 

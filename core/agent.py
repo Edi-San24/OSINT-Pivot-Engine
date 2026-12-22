@@ -434,6 +434,18 @@ def _layer_gap(indicator: str, layer: str, error: Exception, consequence: str) -
             f"({type(error).__name__}: {str(error)[:120]}), so {consequence}.")
 
 
+def _reached_by_chain(seed: str, indicator: str) -> bool:
+    """
+    Whether the chain reached an indicator rather than the analyst naming it. A
+    seed URL's host counts as the seed, since it is the name the analyst was given.
+    """
+    try:
+        host = urlparse(seed).hostname
+    except ValueError:
+        host = None
+    return indicator not in (seed, host)
+
+
 def run_pivot(state: AgentState) -> AgentState:
     """
     Runs the pivot chain for the current_seed indicator.
@@ -441,8 +453,9 @@ def run_pivot(state: AgentState) -> AgentState:
     """
     current = state["current_seed"]
     logger.info(f"Agent running pivot for: {current}")
- 
-    result = executor.run(current, deep=state["deep"])
+
+    result = executor.run(current, deep=state["deep"],
+                          chained=_reached_by_chain(state["seed"], current))
  
     state["pivot_results"].append(result)
     state["pivot_count"] += 1
@@ -572,7 +585,10 @@ def extract_findings(result: dict) -> list[str]:
 
     # Live DNS — current state, and whether the zone answers for any label.
     live = results.get("dns", {})
-    if isinstance(live, dict) and "error" not in live:
+    if isinstance(live, dict) and live.get("skipped"):
+        findings.append(f"{indicator}: not resolved live, since "
+                        f"{live.get('reason') or 'it was not asked'}.")
+    elif isinstance(live, dict) and "error" not in live:
         if live.get("a") or live.get("aaaa"):
             addresses = ", ".join((live.get("a") or []) + (live.get("aaaa") or []))
             findings.append(f"{indicator}: currently resolves to {addresses}.")

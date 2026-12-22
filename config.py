@@ -68,5 +68,12 @@ PIVOT_PLANNER_MODEL = os.getenv("PIVOT_PLANNER_MODEL", "claude-haiku-5-5")
 # operator can see it, so it runs only when this is set to 1.
 DNS_WILDCARD_PROBE = os.getenv("DNS_WILDCARD_PROBE", "0") == "1"
 
+# Live DNS reaches the nameservers that answer for a name or address, and their
+# operator can see who asked and when. "seed" resolves only the seed and a seed
+# URL's host, "all" every pivot, "off" nothing. Any other value means "seed".
+LIVE_DNS = os.getenv("LIVE_DNS", "seed").strip().lower()
+if LIVE_DNS not in ("seed", "all", "off"):
+    LIVE_DNS = "seed"
+
 # Output settings
 DEFAULT_OUTPUT_FORMAT = "terminal" # options: terminal, json, csv

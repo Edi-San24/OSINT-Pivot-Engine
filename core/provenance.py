@@ -6,7 +6,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
-from config import VERSION
+import config
 
 # Bumped whenever a scoring path changes, so a stored score can be attributed to
 # the code that produced it. Two investigations carrying the same number and
@@ -41,13 +41,15 @@ def stamp(result: dict) -> dict:
     """
     result["provenance"] = {
         "run_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "engine_version": VERSION,
+        "engine_version": config.VERSION,
         "scorer_version": SCORER_VERSION,
         "evidence_digest": evidence_digest(result.get("full_results") or []),
         "digest_covers": DIGEST_SCOPE,
         # A model-chosen path is not reproducible, so two runs of one seed can
         # collect different evidence. Recorded so a comparison knows that.
         "pivot_planner": result.get("planner", "rule"),
+        # Which pivots resolved live, which also changes the evidence collected.
+        "live_dns": config.LIVE_DNS,
     }
     return result
 

@@ -168,15 +168,22 @@ class ConfidenceScorer:
             }
 
         # No nameservers at the name itself means a dead domain, a host below its
-        # zone apex, or a lookup that never answered. Training holds that shape
-        # almost only on the malicious side, so the model would score the shape
-        # rather than the domain. It abstains and the feeds decide, as they do on
-        # a checkout without a model.
+        # zone apex, or a lookup that never answered or was never asked
+        # (config.LIVE_DNS). Training holds that shape almost only on the
+        # malicious side, so the model would score the shape rather than the
+        # domain. It abstains and the feeds decide, as they do on a checkout
+        # without a model.
         if not features.get("nameserver_count"):
             evidence = self.score_from_evidence(pivot_result)
-            evidence["note"] = ("The domain model does not score a name with no nameservers "
-                                "of its own, so this rests on feed evidence. "
-                                + evidence.get("note", ""))
+            live = (pivot_result.get("results") or {}).get("dns") or {}
+            reason = (
+                "Live DNS did not run for this name, so the domain model has no "
+                "nameservers to read and this rests on feed evidence. "
+                if isinstance(live, dict) and live.get("skipped") else
+                "The domain model does not score a name with no nameservers "
+                "of its own, so this rests on feed evidence. "
+            )
+            evidence["note"] = reason + evidence.get("note", "")
             return {**evidence, "model": f"domain_{DOMAIN_MODEL_TAG}",
                     "model_abstained": True, "features_used": features}
 

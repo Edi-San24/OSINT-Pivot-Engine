@@ -96,8 +96,20 @@ SCREEN_PULSE_CEILING = 3
 # Nothing slows on the happy path: as_completed returns when the batch finishes
 # and only reaches this ceiling if a source hangs.
 GROUP_DISCOVERY_TIMEOUT = 140
- 
- 
+
+
+def live_dns_allowed(chained: bool) -> bool:
+    """Whether a pivot may resolve its indicator live, per config.LIVE_DNS."""
+    return config.LIVE_DNS == "all" or (config.LIVE_DNS == "seed" and not chained)
+
+
+def _live_dns_not_asked(indicator: str, chained: bool) -> dict:
+    """The dns block of a pivot that did not resolve live. Unknown, never 'no records'."""
+    reason = ("live DNS runs for the seed only" if chained and config.LIVE_DNS == "seed"
+              else "live DNS is off")
+    return {"indicator": indicator, "source": "dns", "skipped": True, "reason": reason}
+
+
 def _run_parallel(tasks: dict, timeout: int = None) -> dict:
     """
     Runs a dict of {name: callable} in parallel and returns {name: result},
@@ -234,25 +246,32 @@ class PivotExecutor:
         return {"valid": True, "indicator": result["indicator"],
                 "type": result["type"], "port": result.get("port")}
  
-    def pivot_ip(self, ip: str, deep: bool = False, port: int = None) -> dict:
+    def pivot_ip(self, ip: str, deep: bool = False, port: int = None,
+                 chained: bool = False) -> dict:
         """
         Queries all relevant connectors for an IP address indicator.
         Connectors run in parallel. SpiderFoot only runs when deep=True.
+        chained marks an address the chain reached, which config.LIVE_DNS
+        may keep from a live reverse lookup.
         """
         logger.info(f"Starting IP pivot for: {ip[:50]}")
- 
+
         tasks = {
             "virustotal": lambda: self.vt.query_ip(ip),
             "shodan": lambda: self.shodan.query_ip(ip),
             "passivedns": lambda: self.passivedns.query_ip(ip),
             "censys": lambda: self.censys.query_ip(ip),
-            "dns": lambda: self.dns.query_ip(ip),
             "ahmia": lambda: self.ahmia.search(ip),
             "tor_exit": lambda: self.ahmia.tor_exit(ip),
             "urlhaus": lambda: self.urlhaus.query_host(ip),
             "threatfox": lambda: self.threatfox.query_indicator(ip, "ipv4"),
             "otx": lambda: self.otx.query_indicator(ip, "IPv4"),
         }
+        # A reverse lookup asks whoever runs the address's reverse zone, which
+        # can be the address's operator.
+        live = live_dns_allowed(chained)
+        if live:
+            tasks["dns"] = lambda: self.dns.query_ip(ip)
         # Alongside the free tier, not instead of it. The reverse lookup here is
         # what decides shared hosting versus dedicated, which mnemonic cannot
         # answer, but keeping both means a licence lapse degrades rather than
@@ -261,6 +280,8 @@ class PivotExecutor:
             tasks["dnsdb"] = lambda: self.dnsdb.query_ip(ip)
 
         results = _run_parallel(tasks)
+        if not live:
+            results["dns"] = _live_dns_not_asked(ip, chained)
         _record_seed_port(results, port)
         self._expand_family(results)
         # The free passive DNS sees few of the names on an address, and its
@@ -271,19 +292,19 @@ class PivotExecutor:
 
         return {"indicator": ip, "type": "ipv4", "results": results}
  
-    def pivot_domain(self, domain: str, deep: bool = False, port: int = None) -> dict:
+    def pivot_domain(self, domain: str, deep: bool = False, port: int = None,
+                     chained: bool = False) -> dict:
         """
         Queries all relevant connectors for a domain indicator.
         Connectors run in parallel. SpiderFoot only runs when deep=True.
+        chained marks a name the chain reached, which config.LIVE_DNS may
+        keep from a live lookup.
         """
         logger.info(f"Starting domain pivot for: {domain[:50]}")
- 
+
         tasks = {
             "virustotal": lambda: self.vt.query_domain(domain),
             "whois": lambda: self._registration(domain),
-            # Current state. passivedns covers history; neither substitutes
-            # for the other, and only a live query sees a wildcard zone.
-            "dns": lambda: self.dns.query_domain(domain),
             "passivedns": lambda: self.passivedns.query_domain(domain),
             # Its own key. This is crt.sh, not Censys, and filing it under
             # "censys" meant every crt.sh 502 was reported as a Censys failure —
@@ -294,6 +315,11 @@ class PivotExecutor:
             "threatfox": lambda: self.threatfox.query_indicator(domain, "domain"),
             "otx": lambda: self.otx.query_indicator(domain, "domain"),
         }
+        # Current state, which passive DNS cannot show, asked of the name's own
+        # nameservers. Their operator sees the question.
+        live = live_dns_allowed(chained)
+        if live:
+            tasks["dns"] = lambda: self.dns.query_domain(domain)
         # Supplements rather than replaces: DomainTools adds registrar and IP
         # history to the RDAP/WHOIS answer, DNSDB adds observation timestamps to
         # passive DNS. Both are reported under their own keys so a licensed
@@ -304,6 +330,8 @@ class PivotExecutor:
             tasks["dnsdb"] = lambda: self.dnsdb.query_domain(domain)
 
         results = _run_parallel(tasks)
+        if not live:
+            results["dns"] = _live_dns_not_asked(domain, chained)
         _record_seed_port(results, port)
         self._expand_family(results)
         self._certificate_fallback(results)
@@ -777,7 +805,8 @@ class PivotExecutor:
                 indicator, "IPv4" if itype == "ipv4" else "domain"),
         }
         if itype == "domain":
-            tasks["dns"] = lambda: self.dns.query_domain(indicator)
+            if live_dns_allowed(chained=False):
+                tasks["dns"] = lambda: self.dns.query_domain(indicator)
             tasks["passivedns"] = lambda: self.passivedns.query_domain(indicator)
         else:
             tasks["passivedns"] = lambda: self.passivedns.query_ip(indicator)
@@ -872,10 +901,11 @@ class PivotExecutor:
             "behind_cdn": bool(behind_cdn),
         }
 
-    def run(self, seed: str, deep: bool = False) -> dict:
+    def run(self, seed: str, deep: bool = False, chained: bool = False) -> dict:
         """
         Validates the seed indicator and routes to the correct pivot method.
-        Pass deep=True to enable SpiderFoot for email and username pivots.
+        Pass deep=True to enable SpiderFoot for email and username pivots, and
+        chained=True for an indicator the chain reached rather than the analyst.
         """
         validation = self.validate(seed)
         if not validation["valid"]:
@@ -886,9 +916,9 @@ class PivotExecutor:
         port = validation.get("port")
  
         if indicator_type == "ipv4":
-            return self.pivot_ip(indicator, deep=deep, port=port)
+            return self.pivot_ip(indicator, deep=deep, port=port, chained=chained)
         elif indicator_type == "domain":
-            return self.pivot_domain(indicator, deep=deep, port=port)
+            return self.pivot_domain(indicator, deep=deep, port=port, chained=chained)
         elif indicator_type == "url":
             return self.pivot_url(indicator, deep=deep)
         elif indicator_type in {"md5", "sha1", "sha256"}:
