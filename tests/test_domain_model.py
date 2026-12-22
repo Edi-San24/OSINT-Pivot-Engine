@@ -1194,6 +1194,58 @@ def check_hosting_provider_earns_no_discount() -> None:
           f"a Tor exit keeps its own discount wherever it is hosted -> {tor.get('confidence_modifier')}")
 
 
+def check_dns_silence_is_not_an_answer() -> None:
+    """
+    A DNS lookup that timed out or met a failing nameserver says nothing about
+    the name. Only NXDOMAIN or an empty answer reads as having no records.
+    """
+    print("\n-- a DNS timeout is unknown, never 'does not resolve' --")
+    import types
+    import dns.exception
+    import dns.resolver
+    import core.agent as agent
+    from connectors.dns import DNSConnector
+
+    def lookup(behaviour, name="quiet.example.com"):
+        connector = DNSConnector.__new__(DNSConnector)
+        connector.resolver = types.SimpleNamespace(resolve=behaviour)
+        return connector.query_domain(name, probe_wildcard=False)
+
+    def findings(block, name="quiet.example.com"):
+        return agent.extract_findings({"indicator": name, "type": "domain", "results": {"dns": block}})
+
+    def timeout(name, rtype):
+        raise dns.exception.Timeout()
+
+    def nxdomain(name, rtype):
+        raise dns.resolver.NXDOMAIN()
+
+    def address_timeout(name, rtype):
+        if rtype == "A":
+            raise dns.exception.Timeout()
+        raise dns.resolver.NoAnswer()
+
+    silent = lookup(timeout)
+    said = findings(silent)
+    check("error" in silent and not any("does not currently resolve" in f for f in said)
+          and any("no data returned from dns" in f for f in said),
+          f"no answer at all is a gap, not a dead name -> {sorted(silent)}, {said}")
+    gone = lookup(nxdomain)
+    check(gone.get("resolves") is False and any("does not currently resolve" in f for f in findings(gone)),
+          f"NXDOMAIN still reads as not resolving -> {gone.get('resolves')}")
+    partial = lookup(address_timeout)
+    said = findings(partial)
+    check(partial.get("resolves") is None and "A" in (partial.get("unanswered") or [])
+          and not any("does not currently resolve" in f for f in said),
+          f"an unanswered address lookup leaves resolution unknown -> {partial.get('resolves')}, {said}")
+
+    connector = DNSConnector.__new__(DNSConnector)
+    connector.resolver = types.SimpleNamespace(resolve=timeout)
+    reverse = connector.query_ip("77.88.99.111")
+    check("error" in reverse and "has_reverse" not in reverse,
+          f"an unanswered reverse lookup is an error, not 'no PTR' -> {sorted(reverse)}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4531,6 +4583,7 @@ def main() -> int:
     check_live_dns_seed_only()
     check_otx_pulses_need_backing()
     check_hosting_provider_earns_no_discount()
+    check_dns_silence_is_not_an_answer()
     check_malware_families()
     check_publication_gate(entries)
 

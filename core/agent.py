@@ -594,6 +594,9 @@ def extract_findings(result: dict) -> list[str]:
             findings.append(f"{indicator}: currently resolves to {addresses}.")
         elif live.get("resolves") is False:
             findings.append(f"{indicator}: does not currently resolve.")
+        elif "resolves" in live and live.get("resolves") is None:
+            findings.append(f"{indicator}: live DNS did not answer for its addresses, so "
+                            "whether it resolves now is unknown.")
         if live.get("cname"):
             findings.append(f"{indicator}: CNAME to {', '.join(live['cname'])}.")
 

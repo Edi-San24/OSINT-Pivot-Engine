@@ -100,20 +100,25 @@ class DNSConnector:
         self.resolver.timeout = QUERY_TIMEOUT
         self.resolver.lifetime = QUERY_LIFETIME
 
-    def _query(self, name: str, rtype: str) -> list[str]:
+    def _query(self, name: str, rtype: str) -> list[str] | None:
+        """Records of one type. Empty when the name has none, None when no answer came."""
         try:
             answers = self.resolver.resolve(name, rtype)
             return sorted(str(r).rstrip(".") for r in answers)
-        except Exception:
-            # NXDOMAIN, NoAnswer, timeout — all mean "nothing to report here".
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
             return []
+        except Exception:
+            # A timeout or a failing nameserver says nothing about the name.
+            return None
 
-    def _query_txt(self, name: str) -> list[str]:
-        """TXT records with their wire quoting removed."""
+    def _query_txt(self, name: str) -> list[str] | None:
+        """TXT records with their wire quoting removed, or None when no answer came."""
         try:
             return sorted(_unquote(str(r)) for r in self.resolver.resolve(name, "TXT"))
-        except Exception:
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
             return []
+        except Exception:
+            return None
 
     def _zone_apex(self, domain: str) -> str | None:
         """
@@ -140,6 +145,8 @@ class DNSConnector:
                                        k=PROBE_LABEL_LENGTH))
         probe = f"{label}.{apex}"
         addresses = self._query(probe, "A")
+        if addresses is None:
+            return {"checked": False, "reason": "probe did not answer", "zone_apex": apex}
 
         return {
             "checked": True,
@@ -160,8 +167,20 @@ class DNSConnector:
             probe_wildcard = config.DNS_WILDCARD_PROBE
         try:
             records = {rtype: self._query(domain, rtype) for rtype in RECORD_TYPES}
-            resolves = bool(records["A"] or records["AAAA"] or records["CNAME"])
+            unanswered = sorted(rtype for rtype, found in records.items() if found is None)
+            if len(unanswered) == len(RECORD_TYPES):
+                return {"error": "no DNS answer for any record type", "indicator": domain,
+                        "source": "dns"}
+            addresses = [records[rtype] for rtype in ("A", "AAAA", "CNAME")]
+            # Unknown, not False, when an address lookup went unanswered: a name
+            # that timed out has not been shown not to resolve.
+            resolves = (True if any(addresses) else
+                        None if any(found is None for found in addresses) else False)
+            records = {rtype: found or [] for rtype, found in records.items()}
             txt = self._query_txt(domain)
+            if txt is None:
+                unanswered.append("TXT")
+                txt = []
 
             result = {
                 "indicator": domain,
@@ -175,11 +194,14 @@ class DNSConnector:
                 "mx": records["MX"],
                 "txt": txt,
                 "spf": parse_spf(txt),
+                "unanswered": unanswered,
             }
 
             # Only meaningful for a name that answers; a dead domain tells us
             # nothing about its zone.
-            if not resolves:
+            if resolves is None:
+                result["wildcard"] = {"checked": False, "reason": "lookup did not answer"}
+            elif not resolves:
                 result["wildcard"] = {"checked": False, "reason": "domain does not resolve"}
             elif not probe_wildcard:
                 result["wildcard"] = {"checked": False, "reason": "wildcard probe off"}
@@ -200,6 +222,9 @@ class DNSConnector:
         try:
             pointer = dns.reversename.from_address(ip)
             names = self._query(str(pointer), "PTR")
+            if names is None:
+                return {"error": "reverse lookup did not answer", "indicator": ip,
+                        "source": "dns"}
             return {
                 "indicator": ip,
                 "type": "ipv4",
