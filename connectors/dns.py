@@ -96,14 +96,24 @@ class DNSConnector:
     """
 
     def __init__(self):
-        self.resolver = dns.resolver.Resolver()
-        self.resolver.timeout = QUERY_TIMEOUT
-        self.resolver.lifetime = QUERY_LIFETIME
+        # Built on first use, and again after a failure. Building one reads the
+        # system's nameservers, and a machine that briefly has none would
+        # otherwise lose the whole engine at import rather than a few lookups.
+        self.resolver = None
+
+    def _system_resolver(self):
+        """The system resolver, built when first needed."""
+        if self.resolver is None:
+            resolver = dns.resolver.Resolver()
+            resolver.timeout = QUERY_TIMEOUT
+            resolver.lifetime = QUERY_LIFETIME
+            self.resolver = resolver
+        return self.resolver
 
     def _query(self, name: str, rtype: str) -> list[str] | None:
         """Records of one type. Empty when the name has none, None when no answer came."""
         try:
-            answers = self.resolver.resolve(name, rtype)
+            answers = self._system_resolver().resolve(name, rtype)
             return sorted(str(r).rstrip(".") for r in answers)
         except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
             return []
@@ -114,7 +124,7 @@ class DNSConnector:
     def _query_txt(self, name: str) -> list[str] | None:
         """TXT records with their wire quoting removed, or None when no answer came."""
         try:
-            return sorted(_unquote(str(r)) for r in self.resolver.resolve(name, "TXT"))
+            return sorted(_unquote(str(r)) for r in self._system_resolver().resolve(name, "TXT"))
         except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
             return []
         except Exception:

@@ -1339,6 +1339,52 @@ def check_stix_values_cannot_rewrite_the_pattern() -> None:
               f"{value[:44]!r} stays one {expected[0]} comparison -> {outcome}")
 
 
+def check_dns_survives_no_nameservers() -> None:
+    """
+    With no nameservers configured, as when a machine drops off its network for
+    a moment, the DNS connector still builds, so the engine starts, and its
+    lookups read as unanswered. Once nameservers are back, the next lookup works.
+    """
+    print("\n-- no configured nameservers costs lookups, not the engine --")
+    import dns.resolver
+    from connectors.dns import DNSConnector
+
+    class NoNameservers:
+        def __init__(self, *args, **kwargs):
+            raise dns.resolver.NoResolverConfiguration("no nameservers")
+
+    class NameserversBack:
+        timeout = lifetime = None
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def resolve(self, name, rtype):
+            if rtype == "A":
+                return ["192.0.2.10"]
+            raise dns.resolver.NoAnswer()
+
+    saved = dns.resolver.Resolver
+    dns.resolver.Resolver = NoNameservers
+    try:
+        try:
+            connector = DNSConnector()
+        except Exception:
+            connector = None
+        offline = connector.query_domain("seed.example.com", probe_wildcard=False) if connector else {}
+        reverse = connector.query_ip("77.88.99.111") if connector else {}
+        dns.resolver.Resolver = NameserversBack
+        back = connector.query_domain("seed.example.com", probe_wildcard=False) if connector else {}
+    finally:
+        dns.resolver.Resolver = saved
+    check(connector is not None, "the connector builds with no nameservers configured")
+    check("error" in offline and "error" in reverse,
+          f"its lookups read as unanswered, not as names with no records -> "
+          f"{sorted(offline)}, {sorted(reverse)}")
+    check(back.get("resolves") is True and back.get("a") == ["192.0.2.10"],
+          f"once nameservers are back, the next lookup works -> {back.get('resolves')}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4680,6 +4726,7 @@ def main() -> int:
     check_mcp_pivot_budget()
     check_thin_tenancy_asks_for_a_look()
     check_stix_values_cannot_rewrite_the_pattern()
+    check_dns_survives_no_nameservers()
     check_malware_families()
     check_publication_gate(entries)
 
