@@ -1171,6 +1171,29 @@ def check_otx_pulses_need_backing() -> None:
           "the report says when the model left pulses unread")
 
 
+def check_hosting_provider_earns_no_discount() -> None:
+    """
+    A hosting provider's name earns an address no discount, since the provider
+    rents VPS to operators under the same name as its shared servers. A Tor exit
+    keeps its own discount wherever it is hosted.
+    """
+    print("\n-- a hosting provider's name earns no discount --")
+    from core.risk import detect_infrastructure_type
+
+    def context(owner, **extra):
+        return detect_infrastructure_type({"type": "ipv4", "indicator": "77.88.99.111", "results": {
+            "virustotal": {"owner": owner}, "censys": {"autonomous_system": owner}, **extra}})
+
+    for owner in ("GoDaddy.com, LLC", "Bluehost Inc.", "HostGator.com LLC"):
+        vps = context(owner)
+        check(vps.get("confidence_modifier") == 0.0 and vps.get("infrastructure_type") == "unknown",
+              f"an address at {owner} keeps its score -> {vps.get('infrastructure_type')} "
+              f"{vps.get('confidence_modifier')}")
+    tor = context("GoDaddy.com, LLC", tor_exit={"listed": True})
+    check(tor.get("confidence_modifier") == -0.4 and tor.get("infrastructure_type") == "tor_exit_node",
+          f"a Tor exit keeps its own discount wherever it is hosted -> {tor.get('confidence_modifier')}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4145,7 +4168,7 @@ def check_malformed_answers_are_contained() -> None:
 
     bad = {"indicator": "bad-answer.example.com", "type": "domain",
            "results": {"passivedns": {"records": [None, 7, "x"]}, "dns": {"a": 5, "spf": "x"},
-                       "virustotal": [1, 2]}}
+                       "virustotal": [1, 2], "tor_exit": [1, 2]}}
     state = {"seed": bad["indicator"], "current_seed": bad["indicator"], "indicator_type": "domain",
              "pivot_results": [], "pivot_queue": [], "planner": "rule", "candidate_origins": {},
              "pivot_decisions": [], "visited": [], "findings": [], "should_continue": True,
@@ -4507,6 +4530,7 @@ def main() -> int:
     check_summary_prompt_is_bounded()
     check_live_dns_seed_only()
     check_otx_pulses_need_backing()
+    check_hosting_provider_earns_no_discount()
     check_malware_families()
     check_publication_gate(entries)
 

@@ -347,12 +347,8 @@ def verdict_source(result: dict) -> str:
     return "concur"
 
 
-# Infrastructure context: known shapes, such as a Tor exit, a CDN edge or shared
-# hosting, whose raw score overstates the risk, and how far to lower it.
-SHARED_HOSTING_PATTERNS = [
-    "plesk", "cpanel", "whm", "shared hosting",
-    "bluehost", "godaddy", "hostgator"
-]
+# Infrastructure context: known shapes, such as a Tor exit or a CDN edge, whose
+# raw score overstates the risk, and how far to lower it.
 
 def detect_infrastructure_type(pivot_result: dict) -> dict:
     """
@@ -363,7 +359,6 @@ def detect_infrastructure_type(pivot_result: dict) -> dict:
         return {
         "is_tor_exit": False,
         "is_cdn": False,
-        "is_shared_hosting": False,
         "infrastructure_type": "malware_sample",
         "confidence_modifier": 0.0
     }
@@ -371,7 +366,6 @@ def detect_infrastructure_type(pivot_result: dict) -> dict:
     context = {
         "is_tor_exit": False,
         "is_cdn": False,
-        "is_shared_hosting": False,
         "infrastructure_type": "unknown",
         "confidence_modifier": 0.0
     }
@@ -393,18 +387,8 @@ def detect_infrastructure_type(pivot_result: dict) -> dict:
         context["confidence_modifier"] = -0.6
         logger.info("CDN edge address detected. Applying confidence modifier.")
 
-    censys = results.get("censys", {})
-    asn = censys.get("autonomous_system", "").lower()
-
-    # Check for shared hosting patterns
-    vt = results.get("virustotal", {})
-    owner = vt.get("owner", "").lower()
-    for pattern in SHARED_HOSTING_PATTERNS:
-        if pattern in owner or pattern in asn:
-            context["is_shared_hosting"] = True
-            context["infrastructure_type"] = "shared_hosting"
-            context["confidence_modifier"] = -0.3
-            logger.info("Shared hosting detected. Applying confidence modifier.")
-            break
-
+    # No shared-hosting discount. A provider's name cannot tell its shared servers
+    # from the VPS it rents to an operator, and the free passive DNS returns too
+    # few names to count tenants. The exporter's tenancy check protects
+    # bystanders where it matters, in what gets published.
     return context
