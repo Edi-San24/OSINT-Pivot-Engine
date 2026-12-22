@@ -1313,6 +1313,32 @@ def check_thin_tenancy_asks_for_a_look() -> None:
           "a busy shared host is withheld without the note")
 
 
+def check_stix_values_cannot_rewrite_the_pattern() -> None:
+    """
+    A quote or backslash in an indicator is escaped in its STIX pattern, so the
+    value can neither end the string early and add clauses nor break the export.
+    """
+    print("\n-- an indicator value cannot rewrite its STIX pattern --")
+    from stix2patterns.pattern import Pattern
+    from core.stix_exporter import STIXExporter
+
+    exporter = STIXExporter()
+    for kind, value in (("url", "http://lure.example.com/a'] OR [file:name = 'invoice.pdf"),
+                        ("url", "http://lure.example.com/it's"),
+                        ("url", "http://lure.example.com/back\\slash"),
+                        ("email", "o'brien@example.com")):
+        try:
+            indicator = exporter._add_indicator(value, kind)
+            comparisons = Pattern(indicator.pattern).inspect().comparisons
+            kept = [c[2] for found in comparisons.values() for c in found]
+            outcome = (sorted(comparisons), len(kept))
+        except Exception as e:
+            outcome = f"{type(e).__name__}"
+        expected = ({"url": "url", "email": "email-addr"}[kind],)
+        check(isinstance(outcome, tuple) and outcome == (list(expected), 1),
+              f"{value[:44]!r} stays one {expected[0]} comparison -> {outcome}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4653,6 +4679,7 @@ def main() -> int:
     check_dns_silence_is_not_an_answer()
     check_mcp_pivot_budget()
     check_thin_tenancy_asks_for_a_look()
+    check_stix_values_cannot_rewrite_the_pattern()
     check_malware_families()
     check_publication_gate(entries)
 

@@ -73,18 +73,21 @@ class STIXExporter:
         absent property reads as "not stated" while a default reads as a finding.
         """
         value = indicator.strip()
+        # A STIX string escapes backslash and single quote. Unescaped, a quote
+        # in a value ends the string early and the rest reads as more pattern.
+        literal = value.replace("\\", "\\\\").replace("'", "\\'")
 
         if indicator_type in ("hash", "md5", "sha1", "sha256"):
             hash_property = self.HASH_PROPERTY.get(len(value))
-            pattern = f"[file:hashes.{hash_property} = '{value}']" if hash_property else None
+            pattern = f"[file:hashes.{hash_property} = '{literal}']" if hash_property else None
         else:
             pattern = {
-                "ipv4": f"[ipv4-addr:value = '{value}']",
-                "domain": f"[domain-name:value = '{value}']",
-                "url": f"[url:value = '{value}']",
-                "email": f"[email-addr:value = '{value}']",
-                "filename": f"[file:name = '{value}']",
-                "certificate": f"[x509-certificate:hashes.'SHA-1' = '{value}']",
+                "ipv4": f"[ipv4-addr:value = '{literal}']",
+                "domain": f"[domain-name:value = '{literal}']",
+                "url": f"[url:value = '{literal}']",
+                "email": f"[email-addr:value = '{literal}']",
+                "filename": f"[file:name = '{literal}']",
+                "certificate": f"[x509-certificate:hashes.'SHA-1' = '{literal}']",
             }.get(indicator_type)
 
         if not pattern:
