@@ -1373,6 +1373,14 @@ def build_pulse(investigations: list[dict], title: str, description: str,
                 "assessed": False,
             })
 
+    # A forced name under another published domain is a hostname to OTX, the
+    # same rule the selector applies to the names it picks.
+    domains = {e["indicator"].lower() for e in included if e["type"] == "domain"}
+    for entry in included:
+        name = entry["indicator"].lower()
+        if entry["type"] == "domain" and _is_under(name, domains - {name}):
+            entry["type"] = "hostname"
+
     leaked = leaked_indicators(description, included)
     if leaked:
         logger.warning(

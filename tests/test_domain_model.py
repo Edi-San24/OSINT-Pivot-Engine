@@ -1385,6 +1385,43 @@ def check_dns_survives_no_nameservers() -> None:
           f"once nameservers are back, the next lookup works -> {back.get('resolves')}")
 
 
+def check_forced_subdomains_are_hostnames() -> None:
+    """
+    A name forced into a pulse under another published domain is typed as a
+    hostname, as the selector types the names it picks. A forced domain with no
+    published parent stays a domain.
+    """
+    print("\n-- forced subdomains publish as hostnames --")
+    from core.stix_exporter import build_pulse
+
+    investigation = {
+        "indicator": "lure-example.info", "risk_level": "HIGH",
+        "visited": ["lure-example.info"],
+        "full_results": [
+            {"indicator": "lure-example.info", "type": "domain",
+             "results": {"threatfox": {"found": True, "max_confidence": 100}}},
+        ],
+    }
+    pulse = build_pulse([investigation], title="t", description="d", include={
+        "ministry.lure-example.info": "feed listing",
+        "www.ministry.lure-example.info": "passive DNS on the operator's server",
+        "earlier-example.com": "same registrar and lure name",
+        "test.earlier-example.com": "passive DNS on the earlier server",
+    })
+    types = {i["indicator"]: i["type"] for i in pulse["indicators"]}
+    check(types.get("ministry.lure-example.info") == "hostname"
+          and types.get("www.ministry.lure-example.info") == "hostname",
+          f"forced names under the seed are hostnames -> "
+          f"{types.get('ministry.lure-example.info')}, "
+          f"{types.get('www.ministry.lure-example.info')}")
+    check(types.get("test.earlier-example.com") == "hostname",
+          f"and under another forced domain -> {types.get('test.earlier-example.com')}")
+    check(types.get("lure-example.info") == "domain"
+          and types.get("earlier-example.com") == "domain",
+          f"the domains themselves stay domains -> {types.get('lure-example.info')}, "
+          f"{types.get('earlier-example.com')}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4727,6 +4764,7 @@ def main() -> int:
     check_thin_tenancy_asks_for_a_look()
     check_stix_values_cannot_rewrite_the_pattern()
     check_dns_survives_no_nameservers()
+    check_forced_subdomains_are_hostnames()
     check_malware_families()
     check_publication_gate(entries)
 
