@@ -3,6 +3,9 @@
 # and WHOIS as the fallback for registries RDAP does not answer for.
 
 import logging
+import threading
+import time
+
 import requests
 import whois
 
@@ -16,6 +19,10 @@ logger = logging.getLogger(__name__)
 BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
 
 REQUEST_TIMEOUT = 10
+
+# Seconds before a bootstrap that failed to load is tried again, so one network
+# blip does not leave a long-lived process without RDAP.
+BOOTSTRAP_RETRY = 300
 
 # Dates RDAP reports as events, mapped to the field names the WHOIS connector
 # already returns so either source is a drop-in for the other.
@@ -35,34 +42,41 @@ class RDAPConnector:
 
     def __init__(self):
         self._services = None  # tld -> base url, loaded on first use
+        self._failed_at = None
+        self._lock = threading.Lock()
 
-    def _bootstrap(self) -> dict:
+    def _bootstrap(self) -> dict | None:
         """
-        Loads and caches the IANA TLD-to-server map.
-        Returns an empty map on failure, which makes every lookup report no
-        RDAP service and hand off to the caller's fallback.
+        The IANA TLD-to-server map, loaded once. None when it could not be
+        loaded: that is an unanswered question, not a map without servers, so
+        it is retried after BOOTSTRAP_RETRY seconds. Concurrent first lookups
+        wait for the one load.
         """
-        if self._services is not None:
-            return self._services
+        with self._lock:
+            if self._services is not None:
+                return self._services
+            if self._failed_at is not None and time.monotonic() - self._failed_at < BOOTSTRAP_RETRY:
+                return None
+            services = {}
+            try:
+                response = requests.get(BOOTSTRAP_URL, timeout=REQUEST_TIMEOUT)
+                response.raise_for_status()
+                for tlds, urls in response.json().get("services", []):
+                    if not urls:
+                        continue
+                    for tld in tlds:
+                        services[tld.lower()] = urls[0].rstrip("/")
+            except Exception as e:
+                logger.error(f"RDAP bootstrap failed: {str(e)[:100]}")
+            if not services:
+                self._failed_at = time.monotonic()
+                return None
+            logger.info(f"RDAP bootstrap loaded {len(services)} TLDs.")
+            self._services = services
+            return services
 
-        self._services = {}
-        try:
-            response = requests.get(BOOTSTRAP_URL, timeout=REQUEST_TIMEOUT)
-            response.raise_for_status()
-            for tlds, urls in response.json().get("services", []):
-                if not urls:
-                    continue
-                for tld in tlds:
-                    self._services[tld.lower()] = urls[0].rstrip("/")
-            logger.info(f"RDAP bootstrap loaded {len(self._services)} TLDs.")
-        except Exception as e:
-            logger.error(f"RDAP bootstrap failed: {str(e)[:100]}")
-
-        return self._services
-
-    def _server_for(self, domain: str) -> str | None:
+    def _server_for(self, domain: str, services: dict) -> str | None:
         """Authoritative RDAP base URL for a domain's TLD, or None."""
-        services = self._bootstrap()
         labels = domain.lower().strip(".").split(".")
         # Longest suffix first, so multi-label delegations win over the bare TLD.
         for i in range(len(labels)):
@@ -157,7 +171,14 @@ class RDAPConnector:
         Returns an error dict when the TLD has no RDAP service or the lookup
         fails, so the caller can fall back to WHOIS.
         """
-        server = self._server_for(domain)
+        services = self._bootstrap()
+        if services is None:
+            return {
+                "error": "RDAP bootstrap could not be loaded, so the TLD's server is unknown",
+                "indicator": domain,
+                "source": "rdap",
+            }
+        server = self._server_for(domain, services)
         if not server:
             return {
                 "error": "No RDAP service published for this TLD",

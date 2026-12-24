@@ -1759,6 +1759,65 @@ def check_brands_are_not_threat_groups() -> None:
           "a multi-word crew on the hacktivist list is known before any reporting is read")
 
 
+def check_rdap_bootstrap_loads_once_and_retries() -> None:
+    """
+    Concurrent first lookups share one load of the RDAP bootstrap. A load that
+    failed reads as unknown, not as a TLD with no RDAP service, and it is tried
+    again later instead of staying empty for the life of the process.
+    """
+    print("\n-- the RDAP bootstrap loads once and a failure is retried --")
+    import threading
+    import time
+    import types
+    import connectors.rdap as rdap_mod
+
+    calls, mode = [], {"fail": False}
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        if mode["fail"]:
+            raise ConnectionError("network down")
+        time.sleep(0.2)
+        return types.SimpleNamespace(raise_for_status=lambda: None,
+                                     json=lambda: {"services": [[["com"], ["https://rdap.example/"]]]})
+
+    saved = (rdap_mod.requests, getattr(rdap_mod, "BOOTSTRAP_RETRY", None))
+    rdap_mod.requests = types.SimpleNamespace(get=fake_get)
+    try:
+        shared = rdap_mod.RDAPConnector()
+        seen = []
+        threads = [threading.Thread(target=lambda: seen.append(dict(shared._bootstrap() or {})))
+                   for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        loads = len(calls)
+
+        mode["fail"] = True
+        broken = rdap_mod.RDAPConnector()
+        first = broken.query_domain("example.com")
+        broken.query_domain("example.com")
+        tries = len(calls) - loads
+        mode["fail"] = False
+        rdap_mod.BOOTSTRAP_RETRY = 0
+        recovered = broken._bootstrap()
+        missing = shared.query_domain("example.zz")
+    finally:
+        rdap_mod.requests = saved[0]
+        if saved[1] is not None:
+            rdap_mod.BOOTSTRAP_RETRY = saved[1]
+
+    check(loads == 1 and all(s.get("com") for s in seen),
+          f"six concurrent first lookups share one load -> {loads} loads, {[bool(s) for s in seen]}")
+    check("bootstrap" in str(first.get("error")) and "No RDAP service" not in str(first.get("error")),
+          f"a failed load reads as unknown, not as a TLD without RDAP -> {first.get('error')}")
+    check(tries == 1, f"and is not fetched again within the retry window -> {tries} fetches")
+    check(isinstance(recovered, dict) and bool(recovered.get("com")), "a later lookup loads it again")
+    check(missing.get("error") == "No RDAP service published for this TLD",
+          f"a TLD the map lacks still says so -> {missing.get('error')}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -5111,6 +5170,7 @@ def main() -> int:
     check_listings_read_feed_answers()
     check_planner_sees_feed_answers()
     check_brands_are_not_threat_groups()
+    check_rdap_bootstrap_loads_once_and_retries()
     check_malware_families()
     check_publication_gate(entries)
 
