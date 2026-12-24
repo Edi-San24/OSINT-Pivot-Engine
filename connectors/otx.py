@@ -176,11 +176,12 @@ class OTXConnector:
         Most of what a search returns is bulk feeds that merely contain the
         term, so the filter usually discards the majority.
         """
-        # Word boundary rather than containment, so a short name does not match
+        # Whole name rather than containment, so a short name does not match
         # a longer word containing it. A generic name still pulls in unrelated
         # actors sharing it, which is name ambiguity rather than a filter
-        # failure, and the counts stay visible either way.
-        needle = re.compile(rf"\b{re.escape(query.strip())}\b", re.IGNORECASE)
+        # failure, and the counts stay visible either way. Lookarounds rather
+        # than \b, which never matches beside a name ending in punctuation.
+        needle = re.compile(rf"(?<!\w){re.escape(query.strip())}(?!\w)", re.IGNORECASE)
 
         relevant, seen_titles = [], set()
         for pulse in pulses:
@@ -206,10 +207,14 @@ class OTXConnector:
         Counts are reported after _relevant_pulses filters. limit is high because
         that filter discards most of what comes back.
         """
+        # As a quoted phrase. Unquoted, OTX matches the words loosely, so
+        # unrelated pulses fill the window the filter reads, and some
+        # punctuation makes it return nothing at all.
+        phrase = '"' + query.strip().replace('"', " ") + '"'
         try:
             response = get_with_retry(
                 f"{BASE_URL}/search/pulses",
-                params={"q": query, "limit": limit},
+                params={"q": phrase, "limit": limit},
                 headers=self.headers,
                 # Measured at 28-58s. Slow, but it is the only source that
                 # knows about actors ATT&CK has not profiled, and it sits

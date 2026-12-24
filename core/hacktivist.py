@@ -3,7 +3,7 @@
 
 import re
 
-from core.detector import HACKTIVIST_GROUPS
+from core.detector import HACKTIVIST_GROUPS, actor_stem
 
 # Every structured OTX field, industries through adversary, is empty for these
 # actors. The pulse title carries all of it, in the shape
@@ -220,7 +220,7 @@ def assess(group_name: str, pulses: list[dict]) -> dict:
     Returns is_hacktivist False with empty lists when reporting does not support
     it — an absence, not a denial.
     """
-    on_roster = group_name.strip().lower().replace(" ", "") in HACKTIVIST_GROUPS
+    on_roster = actor_stem(group_name).replace(" ", "") in HACKTIVIST_GROUPS
 
     alignments: dict[str, int] = {}
     activities: dict[str, int] = {}

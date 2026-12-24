@@ -8,6 +8,7 @@ import os
 import joblib
 import numpy as np
 import logging
+from collections import Counter
 from core import hacktivist
 from core.features import extract_features, AGE_UNKNOWN
 # Single source for the level mapping. scorer used to carry its own copy of
@@ -296,6 +297,23 @@ class ConfidenceScorer:
     # one, and the point is to register that it exists at all.
     COMMUNITY_PULSE_FULL_MARKS = 15
 
+    # Pulses one author can add to that volume. Anyone can publish a pulse, so
+    # more from the same account says little more.
+    COMMUNITY_PULSES_PER_AUTHOR = 3
+
+    def _counted_pulses(self, otx: dict, pulse_count: int) -> int:
+        """
+        Pulse volume with each author's pulses counted up to the cap. Pulses
+        with no readable author count as one author together. Falls back to the
+        raw count when the search kept no pulse list.
+        """
+        pulses = otx.get("pulses") if isinstance(otx, dict) else None
+        if not isinstance(pulses, list) or not pulses:
+            return pulse_count
+        per_author = Counter((p.get("author") or "unknown") if isinstance(p, dict) else "unknown"
+                             for p in pulses)
+        return sum(min(n, self.COMMUNITY_PULSES_PER_AUTHOR) for n in per_author.values())
+
     def _score_group_from_community(self, pivot_result: dict, results: dict) -> dict:
         """
         Scores a threat group that MITRE ATT&CK does not profile, from OTX pulse
@@ -344,7 +362,8 @@ class ConfidenceScorer:
 
         # Volume says an actor is discussed; independent authors say it is not
         # one person's post amplified.
-        volume = min(pulse_count / self.COMMUNITY_PULSE_FULL_MARKS, 1.0)
+        counted = self._counted_pulses(otx, pulse_count)
+        volume = min(counted / self.COMMUNITY_PULSE_FULL_MARKS, 1.0)
         corroboration = min(authors / 5, 1.0)
 
         if is_hacktivist:
@@ -360,6 +379,9 @@ class ConfidenceScorer:
                 f"{pulse_count} OTX pulses from {authors} authors, "
                 f"{onion_hits} dark web mentions."
             )
+        if counted < pulse_count:
+            basis += (f" Volume counts {counted} of the pulses, at most "
+                      f"{self.COMMUNITY_PULSES_PER_AUTHOR} per author.")
 
         score = round(min(score, 0.75), 4)
 
@@ -367,6 +389,7 @@ class ConfidenceScorer:
             "confidence_score": score,
             **self._risk_fields(score, thresholds=(0.5, 0.25)),
             "pulse_count": pulse_count,
+            "pulses_counted": counted,
             "distinct_authors": authors,
             "onion_mentions": onion_hits,
             "is_hacktivist": is_hacktivist,

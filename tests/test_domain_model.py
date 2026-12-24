@@ -1422,6 +1422,96 @@ def check_forced_subdomains_are_hostnames() -> None:
           f"{types.get('earlier-example.com')}")
 
 
+def check_group_volume_counts_each_author_up_to_a_cap() -> None:
+    """
+    A name outside ATT&CK is scored on community pulses. One account posting
+    many pulses about it counts only up to a cap, on the ordinary and the
+    hacktivist branch, while broad reporting still reads HIGH.
+    """
+    print("\n-- one account's pulses do not make a threat group --")
+    from core.scorer import ConfidenceScorer
+
+    def group(authors, per_author, hacktivist):
+        pulses = [{"name": f"pulse {a}-{i}", "author": f"account{a}"}
+                  for a in range(authors) for i in range(per_author)]
+        return {"indicator": "Example Crew", "type": "threat_group", "results": {
+            "mitre": {"found": False}, "ahmia": {"results": []},
+            "hacktivist": {"is_hacktivist": hacktivist},
+            "otx_search": {"found": True, "pulse_count": len(pulses),
+                           "distinct_authors": authors, "pulses": pulses}}}
+
+    scorer = ConfidenceScorer()
+    one = scorer.score_threat_group(group(1, 15, False))
+    one_hacktivist = scorer.score_threat_group(group(1, 15, True))
+    broad = scorer.score_threat_group(group(5, 3, False))
+    check(one["risk_level"] != "HIGH" and one_hacktivist["risk_level"] != "HIGH",
+          f"15 pulses from one account do not read HIGH -> {one['risk_level']}, "
+          f"{one_hacktivist['risk_level']}")
+    cap = getattr(ConfidenceScorer, "COMMUNITY_PULSES_PER_AUTHOR", None)
+    check(cap is not None and one.get("pulses_counted") == cap,
+          f"and count as the cap -> {one.get('pulses_counted')}")
+    check(broad["risk_level"] == "HIGH",
+          f"5 authors with 3 pulses each still read HIGH -> {broad['risk_level']}")
+
+
+def check_group_search_survives_punctuation() -> None:
+    """
+    A group name is searched as a quoted phrase, and a name that starts or ends
+    in punctuation still matches the pulses that name it. A short name still
+    does not match inside a longer word.
+    """
+    print("\n-- group names with punctuation are searched and matched --")
+    import types
+    import connectors.otx as otx_mod
+
+    pulses = [
+        {"name": "Example(16) - the crew targeting ports", "author_name": "a"},
+        {"name": "Report on example(16) DDoS waves", "author_name": "b"},
+        {"name": "Unrelated pulse about examples", "author_name": "c"},
+    ]
+    sent = {}
+
+    def fake_get(*args, **kwargs):
+        sent.update(kwargs.get("params") or {})
+        return types.SimpleNamespace(raise_for_status=lambda: None,
+                                     json=lambda: {"results": pulses, "count": len(pulses)})
+
+    saved = otx_mod.get_with_retry
+    otx_mod.get_with_retry = fake_get
+    try:
+        otx = otx_mod.OTXConnector()
+        otx._username = None
+        found = otx.search_pulses("Example(16)")
+    finally:
+        otx_mod.get_with_retry = saved
+    check(sent.get("q") == '"Example(16)"', f"the name goes out as a quoted phrase -> {sent.get('q')}")
+    check(found.get("pulse_count") == 2,
+          f"both pulses naming it are kept, the unrelated one is not -> {found.get('pulse_count')}")
+    short = otx_mod.OTXConnector._relevant_pulses(otx, [{"name": "Exampled crew"}], "Example")
+    check(short == [], "a short name does not match inside a longer word")
+
+
+def check_suffixed_group_names_are_actors() -> None:
+    """
+    A crew handle with a parenthesised suffix types as a threat group, and the
+    rosters recognise it by its handle. Other punctuation still types as nothing.
+    """
+    print("\n-- a handle with a parenthesised suffix is an actor name --")
+    from core import hacktivist
+    from core.detector import HACKTIVIST_GROUPS, detect_type
+
+    handle = sorted(HACKTIVIST_GROUPS)[0]
+    suffixed = detect_type(f"{handle.title()}(16)") or {}
+    check(suffixed.get("type") == "threat_group" and suffixed.get("confidence") == "high",
+          f"a known handle with a suffix is a known group -> {suffixed}")
+    check((detect_type("Newcrew(5)") or {}).get("type") == "threat_group",
+          "an unknown one is still a group name")
+    check(hacktivist.assess(f"{handle.title()}(16)", [])["is_hacktivist"] is True,
+          "the hacktivist roster knows it by its handle")
+    check(detect_type("foo(bar)baz") is None and detect_type("(16)") is None,
+          "other punctuation still types as nothing")
+
+
 def check_planner_never_reads_pulse_titles() -> None:
     """
     Anyone can publish an OTX pulse, so the planner is told how many pulses name
@@ -4816,6 +4906,9 @@ def main() -> int:
     check_stix_values_cannot_rewrite_the_pattern()
     check_dns_survives_no_nameservers()
     check_forced_subdomains_are_hostnames()
+    check_group_volume_counts_each_author_up_to_a_cap()
+    check_group_search_survives_punctuation()
+    check_suffixed_group_names_are_actors()
     check_planner_never_reads_pulse_titles()
     check_planted_names_do_not_date_an_address()
     check_malware_families()

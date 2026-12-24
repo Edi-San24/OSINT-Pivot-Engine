@@ -206,6 +206,17 @@ def _is_crowdstrike_actor(seed: str) -> bool:
 
 _WHITESPACE = re.compile(r"\s")
 
+# Some crews style their handle with a parenthesised suffix. No other type takes
+# that shape, and the rosters list the handle alone.
+SUFFIXED_NAME = re.compile(r"^(?P<stem>[A-Za-z][A-Za-z0-9._\-]*)\((?P<suffix>[A-Za-z0-9]+)\)$")
+
+
+def actor_stem(name: str) -> str:
+    """A name lowercased and without a parenthesised suffix, as the rosters list it."""
+    name = name.strip()
+    suffixed = SUFFIXED_NAME.match(name)
+    return (suffixed.group("stem") if suffixed else name).lower()
+
 # ThreatFox publishes C2s as host:port, which is what a copy from its browse
 # page pastes. Neither the ipv4 nor the domain pattern accepts a port, so the
 # form is matched here and split to the host.
@@ -381,6 +392,10 @@ def detect_type(seed: str) -> dict | None:
     host_port = _host_port(seed)
     if host_port:
         return host_port
+
+    if SUFFIXED_NAME.match(seed):
+        known = actor_stem(seed) in KNOWN_THREAT_GROUPS
+        return _detected(seed, "threat_group", "high" if known else "medium")
 
     # Whitespace rules out a username, so this is an actor name we have not seen
     # before — what the group pivot's OTX fallback exists for. This returned None
