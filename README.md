@@ -251,13 +251,3 @@ python core/trainer.py --dataset domain --data data/training_data_domains_v2.csv
 ```
 
 To gather fresh training data, use `scripts/collect_training_data.py`. Run it with `--dry-run` first: it writes out the list of domains it plans to check so you can review them before committing an hour of API quota. Experiment tracking goes through MLflow.
-
----
-
-## Status
-
-Active development. Core pipeline complete and tested against live threat infrastructure.
-
-**Done.** TUI with setup wizard and click-to-pivot · stateful pivot loop with dedup · 14 connectors · deterministic findings · group profiling with MITRE-classified chaining · layered ML/graph/temporal/context scoring · per-type scoring paths · early-warning detection · bystander-safe STIX/OTX export · MCP server · regression suite.
-
-**Next.** Re-collect the IP training set against an ordinary-infrastructure benign class, the way the domain set was: its benign side still holds Tor exits and resolved household-name domains, and averages 4.5 VirusTotal detections against the malicious class's 6.0, which is close to no separation · publish it and name the malicious rows so both classes in both datasets are auditable · broaden group chaining beyond top-ranked tooling · certificate enumeration that survives crt.sh outages.
