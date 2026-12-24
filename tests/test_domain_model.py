@@ -1422,6 +1422,29 @@ def check_forced_subdomains_are_hostnames() -> None:
           f"{types.get('earlier-example.com')}")
 
 
+def check_planted_names_do_not_date_an_address() -> None:
+    """
+    Anyone can point new names at an address, so its passive DNS gives it no
+    recency or novelty. A domain's own records still date the domain.
+    """
+    print("\n-- planted names do not date an address --")
+    import time
+    from core.temporal_scorer import TemporalScorer
+
+    now_ms = time.time() * 1000
+    fresh = [{"domain": f"planted-{i}.example.net", "ip": "198.51.100.7", "record_type": "a",
+              "first_seen": now_ms - 600_000, "last_seen": now_ms} for i in range(10)]
+    temporal = TemporalScorer()
+    address = temporal.score({"indicator": "198.51.100.7", "type": "ipv4",
+                              "results": {"passivedns": {"records": fresh, "record_count": 10}}})
+    domain = temporal.score({"indicator": "planted-0.example.net", "type": "domain",
+                             "results": {"passivedns": {"records": fresh, "record_count": 10}}})
+    check(address["temporal_score"] == 0.0,
+          f"ten fresh names on an address add nothing -> {address['temporal_score']}")
+    check(domain["temporal_score"] > 0.5,
+          f"a domain's own fresh records still count -> {domain['temporal_score']}")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4765,6 +4788,7 @@ def main() -> int:
     check_stix_values_cannot_rewrite_the_pattern()
     check_dns_survives_no_nameservers()
     check_forced_subdomains_are_hostnames()
+    check_planted_names_do_not_date_an_address()
     check_malware_families()
     check_publication_gate(entries)
 

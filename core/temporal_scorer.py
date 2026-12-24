@@ -124,9 +124,11 @@ class TemporalScorer:
             "related_sample_recency_days": float("inf"),
         }
 
-        # PassiveDNS timestamps
+        # PassiveDNS timestamps. An address's records are names pointing at it,
+        # which whoever owns those names can create, so they do not date the
+        # address itself.
         passivedns = results.get("passivedns", {})
-        records = passivedns.get("records", [])
+        records = passivedns.get("records", []) if pivot_result.get("type") != "ipv4" else []
         if records:
             first_seens = []
             last_seens = []

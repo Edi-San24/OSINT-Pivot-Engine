@@ -152,6 +152,8 @@ Anyone can publish an OTX pulse, so the model reads a domain's pulses only when 
 
 **Addresses, hashes, threat groups and malware families** are scored from evidence instead, not by a model. The score tells you how much corroboration exists and from where, and the output names which sources answered. A source with nothing to report leaves the score alone rather than voting the indicator innocent.
 
+An address's passive DNS does not count toward how new or recently active it looks, since anyone can point a new name at any address.
+
 **LOW does not mean clean.** One in five domains it scores LOW turns out to be malicious. The tool is good at spotting infrastructure that looks like an attacker built it, and bad at proving something is fine. So a LOW result means "nothing here stood out", not "this is safe to ignore." The CLI and TUI print that warning on every LOW result rather than leaving you to guess.
 
 **MEDIUM means the tool is confused**, not that risk is moderate. Something landing in MEDIUM is no more likely to be malicious than an indicator picked at random. Treat it as "no useful opinion" and use your own judgement.
