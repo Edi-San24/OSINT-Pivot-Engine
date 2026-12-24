@@ -1563,6 +1563,142 @@ def check_planted_names_do_not_date_an_address() -> None:
           f"a domain's own fresh records still count -> {domain['temporal_score']}")
 
 
+def check_listed_candidates_go_first() -> None:
+    """
+    With the feed check on, a candidate ThreatFox or URLhaus lists is taken
+    ahead of fresher unlisted ones, so planted records cannot crowd it out. A
+    feed that did not answer moves nothing, only hosts are sent, a
+    licensed-only candidate never is, and each is asked about once.
+    """
+    print("\n-- candidates a feed lists go ahead of planted ones --")
+    import types
+    import config
+    import core.agent as agent_mod
+
+    sha = "a" * 64
+    queue = ["planted-1.example", "planted-2.example", "silent.example", "licensed.example",
+             "real-c2.example", sha]
+    answers = {"real-c2.example": {"threatfox": True, "urlhaus": False},
+               "silent.example": {"threatfox": None, "urlhaus": None}}
+    asked = []
+
+    def check_listings(hosts):
+        asked.append(list(hosts))
+        return {h: answers.get(h, {"threatfox": False, "urlhaus": False}) for h in hosts}
+
+    def state(feed_check, pending):
+        return {"seed": "seed.example", "current_seed": "seed.example", "indicator_type": "domain",
+                "pivot_results": [{"indicator": "seed.example", "type": "domain", "results": {}}],
+                "pivot_queue": list(pending), "planner": "rule", "candidate_origins": {},
+                "pivot_decisions": [], "licensed_only": {"licensed.example"},
+                "feed_check": feed_check, "candidate_listings": {},
+                "visited": ["seed.example"], "findings": [], "pivot_count": 1}
+
+    saved = (agent_mod.executor, config.MAX_PIVOT_DEPTH)
+    agent_mod.executor = types.SimpleNamespace(check_listings=check_listings)
+    config.MAX_PIVOT_DEPTH = 3
+    try:
+        on = agent_mod.analyze_results(state(True, queue))
+        first_pick, first_ask = on["current_seed"], list(asked)
+        silent = dict(on["candidate_listings"].get("silent.example") or {})
+        again = agent_mod.analyze_results(on)
+        off = agent_mod.analyze_results(state(False, queue))
+        asks_after_off = len(asked)
+        many = agent_mod.analyze_results(state(True, [f"n{i}.example" for i in range(25)]))
+    finally:
+        agent_mod.executor, config.MAX_PIVOT_DEPTH = saved
+
+    check(first_pick == "real-c2.example",
+          f"a listed candidate goes ahead of two planted ones -> {first_pick}")
+    sent = [h for batch in first_ask for h in batch]
+    check("licensed.example" not in sent and sha not in sent and len(first_ask) == 1,
+          f"only hosts are sent, never a licensed-only candidate -> {first_ask}")
+    check(silent == {"threatfox": None, "urlhaus": None},
+          "a feed that did not answer is recorded as unanswered, not as unlisted")
+    check(again["current_seed"] == "planted-1.example" and asks_after_off == 1,
+          f"each candidate is asked about once, then queue order resumes -> {again['current_seed']}")
+    check(off["current_seed"] == "planted-1.example",
+          f"with the check off the queue order stands -> {off['current_seed']}")
+    limit = getattr(agent_mod, "FEED_CHECK_LIMIT", None)
+    check(bool(asked) and len(asked[-1]) == limit and many["current_seed"] == "n0.example",
+          f"the check covers the front of the queue only -> {len(asked[-1]) if asked else None}")
+
+
+def check_listings_read_feed_answers() -> None:
+    """
+    The feed check reads True only from a listing and False only from an
+    answer saying the feed holds nothing. An error, an exception, an unknown
+    status or a lookup that hangs is None.
+    """
+    print("\n-- the feed check reads only real answers --")
+    import time
+    import types
+    import core.executor as executor_mod
+
+    threatfox = {"listed.example": {"found": True}, "quiet.example": {"found": False},
+                 "broken.example": {"error": "timed out"}, "raises.example": RuntimeError("down"),
+                 "slow.example": "sleep"}
+    urlhaus = {"listed.example": {"found": False, "reason": "no_results"},
+               "quiet.example": {"found": True},
+               "broken.example": {"found": False, "reason": "unknown_auth_key"},
+               "raises.example": "not a dict", "slow.example": {"found": False, "reason": "no_results"}}
+
+    def answer(table, host):
+        value = table[host]
+        if isinstance(value, Exception):
+            raise value
+        if value == "sleep":
+            time.sleep(3)
+            return {"found": True}
+        return value
+
+    pivots = PivotExecutor.__new__(PivotExecutor)
+    pivots.threatfox = types.SimpleNamespace(query_indicator=lambda h, t="": answer(threatfox, h))
+    pivots.urlhaus = types.SimpleNamespace(query_host=lambda h: answer(urlhaus, h))
+    saved = getattr(executor_mod, "LISTING_TIMEOUT", None)
+    executor_mod.LISTING_TIMEOUT = 1
+    try:
+        check_listings = getattr(pivots, "check_listings", None)
+        got = check_listings(list(threatfox)) if check_listings else {}
+    finally:
+        executor_mod.LISTING_TIMEOUT = saved
+
+    check(got.get("listed.example") == {"threatfox": True, "urlhaus": False}
+          and got.get("quiet.example") == {"threatfox": False, "urlhaus": True},
+          f"listings and no_results read as answers -> {got.get('listed.example')}, {got.get('quiet.example')}")
+    check(got.get("broken.example") == {"threatfox": None, "urlhaus": None}
+          and got.get("raises.example") == {"threatfox": None, "urlhaus": None},
+          f"errors and unknown statuses read as unanswered -> {got.get('broken.example')}")
+    check(got.get("slow.example") == {"threatfox": None, "urlhaus": False},
+          f"a lookup that hangs reads as unanswered, the other feed still answers -> "
+          f"{got.get('slow.example')}")
+
+
+def check_planner_sees_feed_answers() -> None:
+    """
+    With the feed check on, the planner sees what the feeds said about each
+    candidate, as words, and is told an unlisted candidate is unknown, not clean.
+    """
+    print("\n-- the planner sees the feed answers --")
+    import core.planner as planner_mod
+
+    state = {"seed": "seed.example", "indicator_type": "domain", "findings": [], "pivot_results": [],
+             "candidate_origins": {}, "licensed_only": set(), "pivot_count": 1, "feed_check": True,
+             "candidate_listings": {"listed.example": {"threatfox": True, "urlhaus": False},
+                                    "silent.example": {"threatfox": None, "urlhaus": False}}}
+    shown = ["listed.example", "silent.example", "unchecked.example"]
+    user, _ = planner_mod.build_request(state, shown)
+    feeds = [c.get("feeds") for c in json.loads(user)["candidates"]]
+    check(feeds == ["listed on ThreatFox; not listed on URLhaus",
+                    "not listed on URLhaus; ThreatFox did not answer", "not checked"],
+          f"each candidate carries the feeds' answer -> {feeds}")
+    plain, _ = planner_mod.build_request({**state, "feed_check": False}, shown)
+    check(all("feeds" not in c for c in json.loads(plain)["candidates"]),
+          "with the check off, no feed answers are shown")
+    check("unknown, not clean" in planner_mod.SYSTEM_PROMPT,
+          "the planner is told an unlisted candidate is unknown, not clean")
+
+
 def check_malware_families() -> None:
     """
     Only ATT&CK entries typed as malware reach malware_families.
@@ -4911,6 +5047,9 @@ def main() -> int:
     check_suffixed_group_names_are_actors()
     check_planner_never_reads_pulse_titles()
     check_planted_names_do_not_date_an_address()
+    check_listed_candidates_go_first()
+    check_listings_read_feed_answers()
+    check_planner_sees_feed_answers()
     check_malware_families()
     check_publication_gate(entries)
 

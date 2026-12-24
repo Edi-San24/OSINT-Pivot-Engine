@@ -35,6 +35,8 @@ SYSTEM_PROMPT = (
     "addresses, names on its certificates, or hosts serving its samples. Shared "
     "infrastructure such as CDN edges, large hosting, parking pages and sinkholes "
     "has neighbours that are strangers to the seed.\n"
+    "- A candidate a threat feed lists is known malicious infrastructure. One no "
+    "feed lists is unknown, not clean.\n"
     "- Prefer a candidate that is current over one seen only in old records.\n"
     "- Prefer a new kind of evidence over more of a kind already pivoted, such as "
     "another near-identical sample.\n"
@@ -139,6 +141,26 @@ def without_pulse_titles(findings: list[str]) -> list[str]:
     return kept
 
 
+_FEEDS = (("ThreatFox", "threatfox"), ("URLhaus", "urlhaus"))
+
+
+def feed_note(listing) -> str:
+    """What ThreatFox and URLhaus answered about a candidate, in words."""
+    if not isinstance(listing, dict):
+        return "not checked"
+    listed = [name for name, key in _FEEDS if listing.get(key) is True]
+    clear = [name for name, key in _FEEDS if listing.get(key) is False]
+    silent = [name for name, key in _FEEDS if listing.get(key) is None]
+    parts = []
+    if listed:
+        parts.append("listed on " + " and ".join(listed))
+    if clear:
+        parts.append("not listed on " + " or ".join(clear))
+    if silent:
+        parts.append(" and ".join(silent) + " did not answer")
+    return "; ".join(parts)
+
+
 def model_visible(state: dict, candidates: list[str]) -> list[str]:
     """The candidates a model may be shown: none reached only through a licensed source."""
     withheld = set(state.get("licensed_only") or ())
@@ -151,6 +173,7 @@ def build_request(state: dict, candidates: list[str]) -> tuple[str, list[str]]:
     visible = model_visible(state, candidates)
     shown = visible[:MAX_CANDIDATES]
     origins = state.get("candidate_origins") or {}
+    listings = state.get("candidate_listings") or {}
     findings = [f[:MAX_FINDING_CHARS] for f in without_pulse_titles(state.get("findings") or [])
                 if not any(w in f for w in withheld)][-MAX_FINDINGS:]
     payload = {
@@ -161,7 +184,8 @@ def build_request(state: dict, candidates: list[str]) -> tuple[str, list[str]]:
         "findings": findings,
         "candidates": [
             {"index": i, "value": value, "type": _candidate_type(value),
-             "found_via": origins.get(value, "unrecorded")}
+             "found_via": origins.get(value, "unrecorded"),
+             **({"feeds": feed_note(listings.get(value))} if state.get("feed_check") else {})}
             for i, value in enumerate(shown)
         ],
         "candidates_not_shown": len(visible) - len(shown),
@@ -195,7 +219,7 @@ def choose_next(state: dict, candidates: list[str]) -> dict:
 
     def rule(why: str) -> dict:
         record.update({"decided_by": "rule", "action": "pivot", "chosen": candidates[0],
-                       "reason": "first infrastructure candidate in queue order",
+                       "reason": "first candidate in the rule's order",
                        "fallback": why})
         logger.warning(f"Planner fell back to the rule: {why}")
         return record

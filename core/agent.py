@@ -108,6 +108,10 @@ class AgentState(TypedDict):
     # Indicators reached only through a licensed source. Kept out of anything a
     # model is shown, since those terms bar passing their data to one.
     licensed_only: set
+    # Whether candidates are checked against ThreatFox and URLhaus before each
+    # pick, and what the feeds answered for each one checked.
+    feed_check: bool
+    candidate_listings: dict
     visited: list[str]
     findings: list[str]
     should_continue: bool
@@ -1008,6 +1012,42 @@ def extract_findings(result: dict) -> list[str]:
     return findings
  
  
+# Candidates checked against ThreatFox and URLhaus before each pick, from the
+# front of the queue. Freshly planted passive DNS records land there, so the
+# check reaches well past them.
+FEED_CHECK_LIMIT = 20
+
+
+def _feed_listed(listing) -> bool:
+    return isinstance(listing, dict) and any(v is True for v in listing.values())
+
+
+def listed_first(state: AgentState, ordered: list[str]) -> list[str]:
+    """
+    The queue with candidates ThreatFox or URLhaus lists moved to the front,
+    order kept on both sides. A name planted to draw the chain away is new and
+    unlisted, so it cannot outrank infrastructure a feed already knows. A feed
+    that did not answer moves nothing, and a candidate reached only through a
+    licensed source is never sent.
+    """
+    listings = state.setdefault("candidate_listings", {})
+    withheld = state.get("licensed_only") or set()
+    unchecked = [c for c in ordered[:FEED_CHECK_LIMIT]
+                 if c not in listings and c not in withheld and (is_ipv4(c) or is_domain(c))]
+    if unchecked:
+        try:
+            answers = executor.check_listings(unchecked)
+        except Exception as e:
+            answers = {}
+            state["findings"].append(
+                f"VISIBILITY GAP: the feed check on the next candidates failed "
+                f"({type(e).__name__}), so the next pivot was taken in queue order.")
+        for value in unchecked:
+            listings[value] = answers.get(value) or {"threatfox": None, "urlhaus": None}
+    listed = [c for c in ordered if _feed_listed(listings.get(c))]
+    return listed + [c for c in ordered if c not in listed]
+
+
 def analyze_results(state: AgentState) -> AgentState:
     """
     Records findings from the latest pivot and picks the next one.
@@ -1049,12 +1089,15 @@ def analyze_results(state: AgentState) -> AgentState:
     # almost entirely hashes and the depth budget is spent without an address or
     # domain ever being reached. Infrastructure is rarer, outlives any one
     # sample, and is what makes the result a map rather than a list, so it is
-    # taken first while order is preserved within each group.
+    # taken first while order is preserved within each group. With the feed
+    # check on, what a feed lists goes ahead of both.
     state["should_continue"] = False
     if state["pivot_count"] < config.MAX_PIVOT_DEPTH:
         pending = [c for c in state["pivot_queue"] if c not in state["visited"]]
         infrastructure = [c for c in pending if is_ipv4(c) or is_domain(c)]
         ordered = list(dict.fromkeys(infrastructure + pending))
+        if state.get("feed_check") and ordered:
+            ordered = listed_first(state, ordered)
         if state.get("planner") == "model" and ordered:
             decision = planner.choose_next(state, ordered)
             state.setdefault("pivot_decisions", []).append(decision)
@@ -1478,6 +1521,8 @@ def run_agent(seed: str, deep: bool = False, agentic: bool = False) -> dict:
         "candidate_origins": {},
         "pivot_decisions": [],
         "licensed_only": set(),
+        "feed_check": config.CANDIDATE_FEED_CHECK,
+        "candidate_listings": {},
         "visited": [],
         "findings": [],
         "should_continue": True,
@@ -1525,6 +1570,7 @@ def run_agent(seed: str, deep: bool = False, agentic: bool = False) -> dict:
         "pivot_count": final_state["pivot_count"],
         "planner": final_state.get("planner", "rule"),
         "pivot_decisions": final_state.get("pivot_decisions") or [],
+        "candidate_listings": final_state.get("candidate_listings") or {},
         "licensed_only": sorted(final_state.get("licensed_only") or []),
         "ml_score": final_state["ml_score"],
         "context_score": final_state["context_score"],

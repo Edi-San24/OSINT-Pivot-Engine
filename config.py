@@ -75,6 +75,11 @@ LIVE_DNS = os.getenv("LIVE_DNS", "seed").strip().lower()
 if LIVE_DNS not in ("seed", "all", "off"):
     LIVE_DNS = "seed"
 
+# Before each pick the chain asks ThreatFox and URLhaus about the candidates at
+# the front of its queue and takes listed ones first, so freshly planted records
+# cannot crowd out infrastructure a feed already knows. "off" skips the check.
+CANDIDATE_FEED_CHECK = os.getenv("CANDIDATE_FEED_CHECK", "on").strip().lower() != "off"
+
 # Pivots one MCP server process runs in total before it refuses more. Its caller
 # is a model reading investigation text, which injected text could set looping.
 try:

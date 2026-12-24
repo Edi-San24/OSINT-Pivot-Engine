@@ -23,7 +23,7 @@ Four of the investigations it produced are written up in [docs/INVESTIGATIONS.md
 
 ## What It Does
 
-- **Follows the trail on its own.** One indicator goes out to 14 sources at once, then chases whatever comes back: an IP to the domains hosted on it, a domain to its certificates, a file hash to related samples, a URL to the malware it delivered
+- **Follows the trail on its own.** One indicator goes out to 14 sources at once, then chases whatever comes back: an IP to the domains hosted on it, a domain to its certificates, a file hash to related samples, a URL to the malware it delivered. Before each step it asks ThreatFox and URLhaus about the next candidates and takes the ones they list first, so a few freshly planted names cannot pull it away from infrastructure a feed already knows (`CANDIDATE_FEED_CHECK=off` skips the check)
 - **Looks up threat groups by name.** Search "Lazarus Group" and get their known techniques and aliases from MITRE ATT&CK, plus samples of their malware currently circulating. It skips ordinary Windows tools like `netsh` that attackers borrow, so you don't waste lookups on them
 - **Scores what it finds**, using a model suited to the indicator type, adjusted for how things connect to each other and how recently they were seen. Shared infrastructure like CDNs and Tor exits gets marked down, since plenty of innocent traffic lives there
 - **Says "I don't know" when it doesn't.** If no source has ever seen an indicator, you get `UNKNOWN`, not `LOW`. A lookup that failed is never quietly reported as a clean result

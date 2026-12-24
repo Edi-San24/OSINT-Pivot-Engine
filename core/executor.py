@@ -158,6 +158,31 @@ def _run_parallel(tasks: dict, timeout: int = None) -> dict:
     return results
  
  
+# Feed lookups the candidate check runs at once, and its ceiling. Both feeds are
+# free and quick, and a few requests at a time keeps the check light on them.
+LISTING_WORKERS = 4
+LISTING_TIMEOUT = 40
+
+
+def _threatfox_listed(answer) -> bool | None:
+    """True or False from a ThreatFox lookup, or None when it did not answer."""
+    if not isinstance(answer, dict) or answer.get("error") or "found" not in answer:
+        return None
+    return answer["found"] is True
+
+
+def _urlhaus_listed(answer) -> bool | None:
+    """
+    True or False from a URLhaus host lookup, or None when it did not answer.
+    Only no_results says URLhaus holds nothing on the host.
+    """
+    if not isinstance(answer, dict) or answer.get("error") or "found" not in answer:
+        return None
+    if answer["found"] is True:
+        return True
+    return False if answer.get("reason") == "no_results" else None
+
+
 # Result keys holding licensed data. Their terms bar passing it to generative
 # AI, training on it, and transferring it to third parties, so nothing built
 # from these may reach a model or leave the machine.
@@ -229,6 +254,35 @@ class PivotExecutor:
         self.cve = CVEConnector()
         logger.info("Pivot executor initialized.")
  
+    def check_listings(self, hosts: list[str]) -> dict:
+        """
+        Whether ThreatFox and URLhaus list each host: True, False, or None when
+        the feed did not answer in time. Asks the feeds only, never the host.
+        """
+        jobs = {}
+        for host in dict.fromkeys(hosts):
+            jobs[(host, "threatfox")] = lambda h=host: _threatfox_listed(self.threatfox.query_indicator(h))
+            jobs[(host, "urlhaus")] = lambda h=host: _urlhaus_listed(self.urlhaus.query_host(h))
+        answers = dict.fromkeys(jobs)
+        if jobs:
+            pool = ThreadPoolExecutor(max_workers=LISTING_WORKERS)
+            try:
+                futures = {pool.submit(fn): key for key, fn in jobs.items()}
+                try:
+                    for future in as_completed(futures, timeout=LISTING_TIMEOUT):
+                        try:
+                            answers[futures[future]] = future.result(timeout=0)
+                        except Exception:
+                            pass  # Stays None: the feed did not answer.
+                except FuturesTimeout:
+                    pass
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+        listings = {}
+        for (host, feed), listed in answers.items():
+            listings.setdefault(host, {})[feed] = listed
+        return listings
+
     def validate(self, seed: str) -> dict:
         seed = seed.strip()
         if not seed:
