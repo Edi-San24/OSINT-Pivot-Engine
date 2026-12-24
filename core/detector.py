@@ -77,13 +77,15 @@ HACKTIVIST_GROUPS = {
     # Space-stripped, so "Cyber Toufan" and "Dark Storm Team" match too.
     "cybertoufan", "cybertoufanalaqsa", "darkstormteam", "anonymoussudan",
     "holyleague", "indohaxsec", "rippersec", "mrhamza", "zpentest",
-    "sylhetgang", "keymousplus",
+    "sylhetgang", "keymousplus", "itarmyofukraine",
 }
 
 # Single-token actor names, matched case-insensitively like the families above.
-# Only single tokens need listing: multi-word names are caught by the whitespace
-# rule in detect_type and APT28/TA505/UNC2452 by ACTOR_DESIGNATOR. A bare word is
-# all that is left, and it is indistinguishable from a username.
+# Detection needs only single tokens here: multi-word names are caught by the
+# whitespace rule in detect_type and APT28/TA505/UNC2452 by ACTOR_DESIGNATOR. A
+# bare word is all that is left, and it is indistinguishable from a username.
+# Multi-word names are listed space-stripped where scoring must know them as
+# actors, since an unknown name counts only the pulses that call it one.
 #
 # Names also in KNOWN_MALWARE_FAMILIES resolve as software, since that is checked
 # first. Intended — for Akira the family and the crew share a name.
@@ -105,7 +107,7 @@ KNOWN_THREAT_GROUPS = {
     "lynx", "ransomhub", "blacksuit", "cactus", "cloak", "everest",
     "hellcat", "interlock", "kairos", "sarcoma", "spacebears", "termite",
     "trigona", "vanhelsing", "embargo", "fog", "helldown", "braincipher",
-    "nitrogen", "rhysida", "funksec", "safepay",
+    "nitrogen", "rhysida", "funksec", "safepay", "silentransomgroup",
 
     # Aliases shaped like a handle rather than a designator, so no pattern can
     # reach them without also claiming every username ending in digits.

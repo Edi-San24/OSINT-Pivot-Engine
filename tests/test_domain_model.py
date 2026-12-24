@@ -1750,6 +1750,13 @@ def check_brands_are_not_threat_groups() -> None:
     check(names_as_adversary("0ktapus, Scattered Spider", "Scattered Spider")
           and not names_as_adversary("phishing via Example Bank login pages", "Example Bank"),
           "one name in a list counts, a sentence mentioning the name does not")
+    from core import hacktivist
+    listed = scorer.score_threat_group(group("Silent Ransom Group",
+                                             [t.format("Silent Ransom Group") for t in lures]))
+    check(listed["risk_level"] == "HIGH",
+          f"a multi-word name on the actor lists is matched without its spaces -> {listed['risk_level']}")
+    check(hacktivist.assess("IT Army of Ukraine", [])["is_hacktivist"] is True,
+          "a multi-word crew on the hacktivist list is known before any reporting is read")
 
 
 def check_malware_families() -> None:
