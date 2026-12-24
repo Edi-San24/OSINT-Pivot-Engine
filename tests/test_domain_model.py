@@ -1422,6 +1422,34 @@ def check_forced_subdomains_are_hostnames() -> None:
           f"{types.get('earlier-example.com')}")
 
 
+def check_planner_never_reads_pulse_titles() -> None:
+    """
+    Anyone can publish an OTX pulse, so the planner is told how many pulses name
+    an indicator and never what their titles claim. Built from the findings the
+    agent really writes, so a change to their wording cannot reopen this.
+    """
+    print("\n-- the planner never reads pulse titles --")
+    import core.agent as agent_mod
+    import core.planner as planner_mod
+
+    canary = "PLANTED-CLAIM operator moved its panel"
+    pulses = [{"name": f"{canary} to decoy.example", "author": "a"}, {"name": "Second pulse", "author": "b"}]
+    domain = {"indicator": "seed.example", "type": "domain",
+              "results": {"otx": {"pulse_count": 2, "distinct_authors": 2, "pulses": pulses}}}
+    group = {"indicator": "Example Crew", "type": "threat_group",
+             "results": {"otx_search": {"found": True, "pulse_count": 2, "distinct_authors": 2,
+                                        "pulses": pulses}}}
+    findings = agent_mod.extract_findings(domain) + agent_mod.extract_findings(group)
+    check(any(canary in f for f in findings), "the findings themselves quote the titles")
+    state = {"seed": "seed.example", "indicator_type": "domain", "findings": findings,
+             "pivot_results": [domain], "candidate_origins": {}, "licensed_only": set(),
+             "pivot_count": 1}
+    user, _ = planner_mod.build_request(state, ["decoy.example"])
+    check(canary not in user, "no planted title reaches the planner")
+    check("referenced in 2 OTX pulses." in user and "named in 2 OTX community pulses" in user,
+          "the counts still do")
+
+
 def check_planted_names_do_not_date_an_address() -> None:
     """
     Anyone can point new names at an address, so its passive DNS gives it no
@@ -4788,6 +4816,7 @@ def main() -> int:
     check_stix_values_cannot_rewrite_the_pattern()
     check_dns_survives_no_nameservers()
     check_forced_subdomains_are_hostnames()
+    check_planner_never_reads_pulse_titles()
     check_planted_names_do_not_date_an_address()
     check_malware_families()
     check_publication_gate(entries)

@@ -3,6 +3,7 @@
 
 import json
 import logging
+import re
 
 import anthropic
 
@@ -122,6 +123,22 @@ def _candidate_type(value: str) -> str:
     return (detected or {}).get("type", "unknown")
 
 
+# Pulse titles are free text anyone can publish, and the planner takes a claim
+# in one at its word. It reads how many pulses name an indicator, not what they say.
+_TITLES_AFTER_COUNT = re.compile(r"( OTX pulses\.) Including: .*$", re.DOTALL)
+_TITLES_ONLY = ": community reporting — "
+
+
+def without_pulse_titles(findings: list[str]) -> list[str]:
+    """Findings with any quoted pulse titles removed."""
+    kept = []
+    for finding in findings:
+        if _TITLES_ONLY in finding:
+            continue
+        kept.append(_TITLES_AFTER_COUNT.sub(r"\1", finding))
+    return kept
+
+
 def model_visible(state: dict, candidates: list[str]) -> list[str]:
     """The candidates a model may be shown: none reached only through a licensed source."""
     withheld = set(state.get("licensed_only") or ())
@@ -134,7 +151,7 @@ def build_request(state: dict, candidates: list[str]) -> tuple[str, list[str]]:
     visible = model_visible(state, candidates)
     shown = visible[:MAX_CANDIDATES]
     origins = state.get("candidate_origins") or {}
-    findings = [f[:MAX_FINDING_CHARS] for f in (state.get("findings") or [])
+    findings = [f[:MAX_FINDING_CHARS] for f in without_pulse_titles(state.get("findings") or [])
                 if not any(w in f for w in withheld)][-MAX_FINDINGS:]
     payload = {
         "seed": state.get("seed", ""),
