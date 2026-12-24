@@ -1432,7 +1432,7 @@ def check_group_volume_counts_each_author_up_to_a_cap() -> None:
     from core.scorer import ConfidenceScorer
 
     def group(authors, per_author, hacktivist):
-        pulses = [{"name": f"pulse {a}-{i}", "author": f"account{a}"}
+        pulses = [{"name": f"pulse {a}-{i}", "author": f"account{a}", "adversary": "Example Crew"}
                   for a in range(authors) for i in range(per_author)]
         return {"indicator": "Example Crew", "type": "threat_group", "results": {
             "mitre": {"found": False}, "ahmia": {"results": []},
@@ -1697,6 +1697,59 @@ def check_planner_sees_feed_answers() -> None:
           "with the check off, no feed answers are shown")
     check("unknown, not clean" in planner_mod.SYSTEM_PROMPT,
           "the planner is told an unlisted candidate is unknown, not clean")
+
+
+def check_brands_are_not_threat_groups() -> None:
+    """
+    A name nothing establishes as an actor counts only the pulses whose wording
+    presents it as one, so a brand named in many lure pulses reads LOW. An
+    actor list, ATT&CK or a pulse's adversary field establishes a name on its
+    own, and a link in the adversary field is not a name.
+    """
+    print("\n-- brands named in lure pulses are not threat groups --")
+    from core.detector import HACKTIVIST_GROUPS
+    import core.scorer as scorer_mod
+    from core.scorer import ConfidenceScorer
+    names_as_adversary = getattr(scorer_mod, "names_as_adversary", lambda value, name: None)
+
+    def group(name, titles, adversary=""):
+        pulses = [{"name": t, "description": "", "author": f"account{i}",
+                   "adversary": adversary if i == 0 else ""} for i, t in enumerate(titles)]
+        return {"indicator": name, "type": "threat_group", "results": {
+            "mitre": {"found": False}, "hacktivist": {"is_hacktivist": False},
+            "ahmia": {"results": [{"title": f"{name} accounts for sale", "snippet": ""}] * 5},
+            "otx_search": {"found": True, "pulse_count": len(pulses),
+                           "distinct_authors": len(pulses), "pulses": pulses}}}
+
+    lures = [f"{kind} {{}} {what}" for kind in ("Fake", "Spoofed", "New")
+             for what in ("login page", "invoice lure", "delivery notice", "phishing kit", "account alert")]
+    crew = ["{} ransomware hits hospitals", "Hacktivist group {} claims DDoS waves",
+            "{} targets ports", "Known as {}, the crew returns"] * 4
+    scorer = ConfidenceScorer()
+    brand = scorer.score_threat_group(group("Example Bank", [t.format("Example Bank") for t in lures]))
+    linked = scorer.score_threat_group(group("Example Bank", [t.format("Example Bank") for t in lures],
+                                             adversary="https://news.example/example-bank-phishing"))
+    worded = scorer.score_threat_group(group("Example Crew", [t.format("Example Crew") for t in crew]))
+    tagged = scorer.score_threat_group(group("Example Crew", [t.format("Example Crew") for t in lures],
+                                             adversary="Example Crew"))
+    handle = sorted(HACKTIVIST_GROUPS)[0].title()
+    rostered = scorer.score_threat_group(group(handle, [t.format(handle) for t in lures]))
+
+    check(brand["risk_level"] == "LOW" and brand.get("not_an_actor") is True,
+          f"15 lure pulses from 15 authors do not make a brand an actor -> {brand['risk_level']}")
+    check(linked["risk_level"] == "LOW", f"a link in the adversary field is not a name -> {linked['risk_level']}")
+    check(worded["risk_level"] == "HIGH", f"pulses naming a crew as one still read HIGH -> {worded['risk_level']}")
+    check(tagged["risk_level"] == "HIGH" and rostered["risk_level"] == "HIGH",
+          f"an adversary field or an actor list establishes a name -> {tagged['risk_level']}, "
+          f"{rostered['risk_level']}")
+    designated = scorer.score_threat_group(group("UNC5221", [t.format("UNC5221") for t in lures]))
+    check(designated["risk_level"] == "HIGH",
+          f"a vendor's actor designator establishes a name -> {designated['risk_level']}")
+    check(names_as_adversary("NoName057(16", "NoName057(16)") and not names_as_adversary("APT33", "APT3"),
+          "an adversary value matches the whole name, punctuation aside")
+    check(names_as_adversary("0ktapus, Scattered Spider", "Scattered Spider")
+          and not names_as_adversary("phishing via Example Bank login pages", "Example Bank"),
+          "one name in a list counts, a sentence mentioning the name does not")
 
 
 def check_malware_families() -> None:
@@ -5050,6 +5103,7 @@ def main() -> int:
     check_listed_candidates_go_first()
     check_listings_read_feed_answers()
     check_planner_sees_feed_answers()
+    check_brands_are_not_threat_groups()
     check_malware_families()
     check_publication_gate(entries)
 

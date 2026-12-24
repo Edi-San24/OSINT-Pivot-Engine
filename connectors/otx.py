@@ -285,6 +285,8 @@ class OTXConnector:
                         # stays unknown rather than reading as an empty pulse.
                         "indicator_count": p.get("indicator_count"),
                         "tags": p.get("tags", []),
+                        # The pulse's own adversary, which the scorer reads per pulse.
+                        "adversary": (p.get("adversary") or "").strip()[:120],
                     }
                     for p in pulses
                 ],

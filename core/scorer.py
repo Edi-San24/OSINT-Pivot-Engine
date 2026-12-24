@@ -5,11 +5,13 @@
 
 
 import os
+import re
 import joblib
 import numpy as np
 import logging
 from collections import Counter
 from core import hacktivist
+from core.detector import ACTOR_DESIGNATOR, KNOWN_THREAT_GROUPS, _is_crowdstrike_actor, actor_stem
 from core.features import extract_features, AGE_UNKNOWN
 # Single source for the level mapping. scorer used to carry its own copy of
 # both the (0.7, 0.4) default and the comparison, so changing one left the
@@ -30,6 +32,51 @@ logger = logging.getLogger(__name__)
 # basis for, and flagging a fifth of everything would make it noise.
 FAMILIARITY_CONTAMINATION = 0.02
 FAMILIARITY_TREES = 200
+
+
+# Wording that presents a name as an actor: a group noun beside it, a phrase
+# naming it as one, or an attacker's verb after it. A brand in a pulse appears
+# as a lure, a product or a platform instead.
+_GROUP_NOUN = (r"(?:group|apt|actors?|gang|crew|hackers|hacktivists|collective|operators|"
+               r"affiliates|raas|ransomware)")
+_ACTOR_BEFORE = (r"(?:\b(?:group|apt|actor|gang|crew|hackers|hacktivists|collective)|"
+                 r"\bknown as|\baka|\ba\.k\.a\.|\bdubbed|\btracked as|\battributed to)"
+                 r"\s+(?:the\s+)?[\"'“‘«(]*")
+_ACTOR_AFTER = (r"[\"'”’»)]*(?:'s)?\s+(?:(?:hack(?:er|ing)|hacktivist|threat|ransomware|cyber|"
+                r"criminal|espionage|apt)\s+)?" + _GROUP_NOUN + r"\b")
+_ACTOR_VERB = (r"[\"'”’»)]*\s+(?:targets|targeting|claims|compromises|resurfaces|returns|"
+               r"strikes)\b")
+
+
+def actor_wording(name: str):
+    """A pattern matching text that presents name as an actor."""
+    term = re.escape(name.strip())
+    return re.compile(rf"{_ACTOR_BEFORE}{term}(?!\w)|(?<!\w){term}(?:{_ACTOR_AFTER}|{_ACTOR_VERB})",
+                      re.IGNORECASE)
+
+
+# An OTX adversary value can list several names, or hold free text instead.
+_ADVERSARY_SEPARATORS = re.compile(r"\s*(?:[,;/()]|\band\b)\s*", re.IGNORECASE)
+_TRAILING_GROUP_NOUN = re.compile(
+    r"\s+(?:hack(?:er|ing)?\s+)?(?:group|apt|team|gang|crew|ransomware|hackers|hacktivists|hack)$",
+    re.IGNORECASE)
+
+
+def names_as_adversary(adversary, name: str) -> bool:
+    """
+    Whether an OTX adversary value names this actor: the whole value, or one
+    name in a list, matches it. A sentence that mentions the name, or a link,
+    does not.
+    """
+    if not isinstance(adversary, str) or "://" in adversary or "www." in adversary.lower():
+        return False
+    compact = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())  # noqa: E731
+    want = compact(name)
+    if not want:
+        return False
+    parts = [adversary] + _ADVERSARY_SEPARATORS.split(adversary)
+    return any(compact(part) == want or compact(_TRAILING_GROUP_NOUN.sub("", part.strip())) == want
+               for part in parts if part and part.strip())
 
 
 def fit_familiarity(X) -> Pipeline:
@@ -314,7 +361,30 @@ class ConfidenceScorer:
                              for p in pulses)
         return sum(min(n, self.COMMUNITY_PULSES_PER_AUTHOR) for n in per_author.values())
 
-    def _score_group_from_community(self, pivot_result: dict, results: dict) -> dict:
+    def _known_actor(self, name: str, otx: dict, in_attack: bool) -> str | None:
+        """
+        What establishes a name as an actor before its pulses' wording is read,
+        or None. Searches saved before pulses kept their adversary field are
+        read from the search's adversary summary.
+        """
+        if in_attack:
+            return "ATT&CK"
+        if actor_stem(name).replace(" ", "") in KNOWN_THREAT_GROUPS:
+            return "the engine's actor lists"
+        if ACTOR_DESIGNATOR.match(name.strip()) or _is_crowdstrike_actor(name.strip()):
+            return "a vendor's actor naming scheme"
+        pulses = [p for p in otx.get("pulses") or [] if isinstance(p, dict)]
+        if any("adversary" in p for p in pulses):
+            tagged = [p.get("adversary") for p in pulses]
+        else:
+            tagged = [t.get("name") for t in otx.get("adversary_tags") or [] if isinstance(t, dict)]
+            tagged += list(otx.get("adversaries") or [])
+        if any(names_as_adversary(a, name) for a in tagged):
+            return "an OTX adversary field"
+        return None
+
+    def _score_group_from_community(self, pivot_result: dict, results: dict,
+                                    in_attack: bool = False) -> dict:
         """
         Scores a threat group that MITRE ATT&CK does not profile, from OTX pulse
         volume, distinct authors, and dark web mentions.
@@ -360,26 +430,69 @@ class ConfidenceScorer:
                 ),
             }
 
+        # A name nothing establishes as an actor counts only the pulses whose
+        # wording presents it as one. A brand is named in lure, product and
+        # platform pulses by many authors, which otherwise reads as a busy actor.
+        name = str(pivot_result.get("indicator") or "")
+        pulses = otx.get("pulses") if isinstance(otx, dict) and isinstance(otx.get("pulses"), list) else None
+        actor_only = None
+        if pulses and name.strip() and not self._known_actor(name, otx, in_attack):
+            wording = actor_wording(name)
+            actor_only = [p for p in pulses if isinstance(p, dict) and wording.search(
+                f"{p.get('name') or ''} {p.get('description') or ''}")]
+            if not actor_only:
+                return {
+                    "confidence_score": 0.0,
+                    **self._risk_fields(0.0, thresholds=(0.5, 0.25)),
+                    "pulse_count": pulse_count,
+                    "pulses_counted": 0,
+                    "distinct_authors": authors,
+                    "onion_mentions": onion_hits,
+                    "is_hacktivist": is_hacktivist,
+                    "not_an_actor": True,
+                    "note": (
+                        f"Not in MITRE ATT&CK or the engine's actor lists. {pulse_count} OTX "
+                        f"pulses from {authors} authors mention the name, and none names it "
+                        "as an actor or as a pulse's adversary, so it reads as a brand, "
+                        "product or lure rather than a group."
+                    ),
+                }
+            otx = {**otx, "pulses": actor_only}
+            # Dark web pages are read the same way: a market listing the brand
+            # is not reporting on an actor.
+            onion_hits = sum(1 for r in ((ahmia.get("results", []) or []) if isinstance(ahmia, dict) else [])
+                             if isinstance(r, dict) and wording.search(
+                                 f"{r.get('title') or ''} {r.get('snippet') or ''}"))
+
+        # What is scored: every relevant pulse, or only those naming an actor.
+        scored, scored_authors = pulse_count, authors
+        if actor_only is not None:
+            scored = len(actor_only)
+            scored_authors = len({p.get("author") or "unknown" for p in actor_only})
+
         # Volume says an actor is discussed; independent authors say it is not
         # one person's post amplified.
-        counted = self._counted_pulses(otx, pulse_count)
+        counted = self._counted_pulses(otx, scored)
         volume = min(counted / self.COMMUNITY_PULSE_FULL_MARKS, 1.0)
-        corroboration = min(authors / 5, 1.0)
+        corroboration = min(scored_authors / 5, 1.0)
 
         if is_hacktivist:
             # These crews coordinate on Telegram, so onion hits are structurally
             # near zero and carrying that weight would only suppress the score.
             # It goes to corroboration instead.
             score = (volume * 0.55) + (corroboration * 0.45)
-            basis = self._hacktivist_note(assessment, pulse_count, authors)
+            basis = self._hacktivist_note(assessment, scored, scored_authors)
         else:
             underground = min(onion_hits / 5, 1.0)
             score = (volume * 0.45) + (corroboration * 0.35) + (underground * 0.20)
             basis = (
-                f"{pulse_count} OTX pulses from {authors} authors, "
+                f"{scored} OTX pulses from {scored_authors} authors, "
                 f"{onion_hits} dark web mentions."
             )
-        if counted < pulse_count:
+        if actor_only is not None:
+            basis += (f" Counts the {scored} of {pulse_count} pulses that name it as an "
+                      "actor, since nothing else establishes it as one.")
+        if counted < scored:
             basis += (f" Volume counts {counted} of the pulses, at most "
                       f"{self.COMMUNITY_PULSES_PER_AUTHOR} per author.")
 
@@ -391,6 +504,8 @@ class ConfidenceScorer:
             "pulse_count": pulse_count,
             "pulses_counted": counted,
             "distinct_authors": authors,
+            **({"pulses_naming_actor": scored, "authors_naming_actor": scored_authors}
+               if actor_only is not None else {}),
             "onion_mentions": onion_hits,
             "is_hacktivist": is_hacktivist,
             "note": (
@@ -454,7 +569,7 @@ class ConfidenceScorer:
         # Coverage measures how thoroughly ATT&CK documents a group, and a crew
         # working through social engineering lists few tools. Community reporting
         # is read on its own thresholds, and the higher level of the two stands.
-        community = self._score_group_from_community(pivot_result, results)
+        community = self._score_group_from_community(pivot_result, results, in_attack=True)
         if LEVEL_RANK.get(community["risk_level"], -1) <= LEVEL_RANK[coverage["risk_level"]]:
             return {**coverage, "community_level": community["risk_level"]}
         return {
