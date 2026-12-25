@@ -99,7 +99,11 @@ def main() -> int:
               f"{row['decided_by']:9} {'Y' if row['correct'] else 'N'}")
         time.sleep(1)
 
-    scored = [r for r in rows if r.get("correct") is not None]
+    scored_all = [r for r in rows if r.get("correct") is not None]
+    # Platform hosts carry content anyone can upload or build, so a feed listing
+    # there describes a user, not the operator. They are reported apart.
+    platform = [r for r in scored_all if r.get("group") == "platform"]
+    scored = [r for r in scored_all if r.get("group") != "platform"]
     hits = [r for r in scored if r["correct"]]
 
     print(f"\n  accuracy {len(hits)}/{len(scored)} = {len(hits)/len(scored):.0%} "
@@ -111,6 +115,10 @@ def main() -> int:
         by_truth[r["truth"]]["hits"] += 1 if r["correct"] else 0
     for truth, v in sorted(by_truth.items()):
         print(f"    {truth:10} {v['hits']}/{v['n']}  CI {_wilson(v['hits'], v['n'])}")
+    if platform:
+        ok = sum(1 for r in platform if r["correct"])
+        print(f"    {'platform':10} {ok}/{len(platform)}  CI {_wilson(ok, len(platform))}  "
+              f"benign platform hosts, not in the accuracy above")
 
     # The score decides now, so the question is no longer what the agent added
     # but what ignoring it costs. A dissent that was right is recall given up; a
@@ -146,11 +154,12 @@ def main() -> int:
             if d.get("fallback"):
                 print(f"     fallback  {d['fallback'][:90]}")
 
-    misses = [r for r in scored if not r["correct"]]
+    misses = [r for r in scored_all if not r["correct"]]
     if misses:
         print("\n  misses:")
         for r in misses:
-            print(f"     {r['indicator'][:34]:36} truth {r['truth']:10} got {r['resolved']:8} {r.get('note','')[:44]}")
+            truth = "platform" if r.get("group") == "platform" else r["truth"]
+            print(f"     {r['indicator'][:34]:36} truth {truth:10} got {r['resolved']:8} {r.get('note','')[:44]}")
 
     if args.output:
         json.dump(rows, open(args.output, "w"), indent=1)

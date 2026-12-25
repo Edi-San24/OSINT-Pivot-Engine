@@ -5,6 +5,9 @@
     "benign": "legitimate infrastructure, including the awkward cases the model is documented as over-flagging",
     "unknown": "nothing exists to score, so the only correct answer is UNKNOWN"
   },
+  "groups": {
+    "platform": "shared platforms whose hosts carry content anyone can upload or sites anyone can build, so a feed listing there describes a user, not the operator; reported apart from the main figure"
+  },
   "cases": [
     {"indicator": "briansclub.cm", "type": "domain", "truth": "malicious", "source": "analyst", "note": "carding marketplace, zero VirusTotal detections, the feeds do not carry it"},
     {"indicator": "shhsift.click", "type": "domain", "truth": "malicious", "source": "analyst", "note": "newly registered, invoice-themed path, VT 4/55"},
@@ -44,6 +47,32 @@
     {"indicator": "Akira", "type": "threat_group", "truth": "malicious", "source": "analyst", "note": "ATT&CK-profiled ransomware group"},
 
     {"indicator": "thisdomainshouldnotexist-abc987xyz.com", "type": "domain", "truth": "unknown", "source": "analyst", "note": "never registered, all-zero feature vector"},
-    {"indicator": "192.0.2.55", "type": "ipv4", "truth": "unknown", "source": "analyst", "note": "RFC 5737 documentation space, not routable"}
+    {"indicator": "192.0.2.55", "type": "ipv4", "truth": "unknown", "source": "analyst", "note": "RFC 5737 documentation space, not routable"},
+    {"indicator": "sis.redsys.es", "type": "domain", "truth": "benign", "source": "analyst", "note": "Redsys's own payment gateway host, which card-skimmer pages imitate"},
+    {"indicator": "login.microsoftonline.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "Microsoft's sign-in host, a subdomain, the most imitated page in phishing"},
+    {"indicator": "docusign.net", "type": "domain", "truth": "benign", "source": "analyst", "note": "DocuSign's sending domain, a lure brand named in many OTX pulses"},
+    {"indicator": "wikipedia.org", "type": "domain", "truth": "benign", "source": "analyst", "note": "scored MEDIUM 0.6662 on 6 November from OTX pulses that merely mention it"},
+    {"indicator": "anydesk.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "remote-access vendor whose tool is abused in scams and intrusions"},
+    {"indicator": "kingswaycorporation.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "Kingsway Corporation (NYSE: KWY), registered 2025 and launched with its rebrand in December 2026"},
+    {"indicator": "bnbstandard.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "BNB Standard Corporation (Nasdaq: BNC), a young domain registered September 2026"},
+    {"indicator": "8.8.8.8", "type": "ipv4", "truth": "benign", "source": "analyst", "note": "Google Public DNS, contacted by most malware samples"},
+    {"indicator": "1.1.1.1", "type": "ipv4", "truth": "benign", "source": "analyst", "note": "Cloudflare's public DNS, contacted by most malware samples"},
+    {"indicator": "Canada Post", "type": "threat_group", "truth": "benign", "source": "analyst", "note": "postal brand imitated in smishing lures, not an actor"},
+    {"indicator": "Banco Santander", "type": "threat_group", "truth": "benign", "source": "analyst", "note": "bank imitated in phishing lures, not an actor"},
+    {"indicator": "La Poste", "type": "threat_group", "truth": "benign", "source": "analyst", "note": "postal brand imitated in lures, not an actor"},
+    {"indicator": "Operation Endgame", "type": "threat_group", "truth": "benign", "source": "analyst", "note": "law-enforcement operation named in pulses beside the actors it targeted, not an actor"},
+    {"indicator": "22e5928d1738a1b94ffd3643014f52cb87d467dbec4cff9e5f721fe0b3782f1b", "type": "hash", "truth": "benign", "source": "analyst", "note": "Nmap 7.993 Windows installer, hash from Nmap's published digest; a dual-use scanner"},
+    {"indicator": "ceb46bc42cd9993a3a8e9e7002d1f1715e3d2a077d5226d72612e2b8578e51eb", "type": "hash", "truth": "benign", "source": "analyst", "note": "System Informer 4.0.26241.138 installer, formerly Process Hacker, hash from its GitHub release"},
+    {"indicator": "wetransfer.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "file-transfer service, a lure brand that URLhaus also lists for abused links", "group": "platform"},
+    {"indicator": "raw.githubusercontent.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "GitHub's file host, a subdomain URLhaus lists for files users upload", "group": "platform"},
+    {"indicator": "cdn.discordapp.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "Discord's attachment host, a subdomain abused for payload delivery", "group": "platform"},
+    {"indicator": "pastebin.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "paste site abused as a dead drop, listed by URLhaus", "group": "platform"},
+    {"indicator": "bit.ly", "type": "domain", "truth": "benign", "source": "analyst", "note": "URL shortener abused to hide lure links, listed by URLhaus", "group": "platform"},
+    {"indicator": "trycloudflare.com", "type": "domain", "truth": "benign", "source": "analyst", "note": "Cloudflare's quick-tunnel service, whose random subdomains malware uses for C2", "group": "platform"},
+    {"indicator": "api.telegram.org", "type": "domain", "truth": "benign", "source": "analyst", "note": "Telegram's bot API, used by malware as a C2 channel, listed by URLhaus", "group": "platform"},
+    {"indicator": "ngrok-free.app", "type": "domain", "truth": "benign", "source": "analyst", "note": "ngrok's free tunnel domain, abused for C2 and phishing", "group": "platform"},
+    {"indicator": "185.199.108.153", "type": "ipv4", "truth": "benign", "source": "analyst", "note": "GitHub Pages, which also serves phishing pages on github.io", "group": "platform"},
+    {"indicator": "198.185.159.144", "type": "ipv4", "truth": "benign", "source": "analyst", "note": "Squarespace hosting, the address customers point their domains at", "group": "platform"},
+    {"indicator": "185.230.63.107", "type": "ipv4", "truth": "benign", "source": "analyst", "note": "Wix hosting, the default A record Wix gives its customers", "group": "platform"}
   ]
 }
