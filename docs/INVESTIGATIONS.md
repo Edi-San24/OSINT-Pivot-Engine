@@ -202,3 +202,65 @@ assumption would have been a guess. Testing the pattern against fourteen
 unrelated tenants of the same address, including several with more than
 seventy names apiece, found none carrying it. That measurement is what moved
 them from a hunch to an indicator.
+
+---
+
+## Azalea RAT: one buyer's open directory, read without touching it
+
+[Pulse](https://otx.alienvault.com/pulse/6b2ef908f0d54395c4c6f945) · 25 December 2026 · 22 indicators · TLP:CLEAR
+
+**Target.** Azalea, a .NET remote access trojan sold as a service, so each
+buyer runs separate infrastructure. The starting point was one German address
+that an automated feed had listed on ThreatFox with four download URLs.
+
+**What came out of it.** An open directory on port 8080, served by Python's
+built-in web server, which someone had scanned file by file on urlscan the day
+before. Its download folder held Azalea builds beside a batch file and four
+PowerShell installers, and a plugins folder held more builds. Triage extracts
+two control servers from the builds, both on port 8443. One is a domain named
+for an I'm-not-a-bot check, which also served a build from the same machine.
+The other is an address in the United States that no feed or OTX pulse
+carried. A GitHub lookalike was registered four days before the bot-check
+domain, at the same registrar with the same nameservers, and the two first
+shared a server. One of the builds contacts it, and MalwareHunterTeam had
+flagged it in November.
+
+The family was confirmed without leaning on antivirus labels. Triage scores
+three of the builds as Azalea, Nextron's THOR rule matches the same three, and
+two more builds carry the name Azalea Agent in their own version information.
+
+**Insights.** Nothing in this investigation touched the operator. urlscan no
+longer serves individual scan results to anonymous API calls, but its search
+index still records the SHA256 of every file a scan downloaded, and searching
+by hash returns the URL that served it. That tied each download path to a
+build. VirusTotal's own fetches of two paths agreed, and Triage's extracted
+configurations tied the builds to their control servers. Every link in the
+chain is someone else's observation, which is also what lets a reader check it.
+
+Both domains were bought in May and were only seen on the operation's servers
+from late November, six months later. MalwareHunterTeam's post made the same
+point: registered over half a year earlier and still undetected. A detection
+that leans on domain age reads a name like that as established rather than
+fresh.
+
+The delivery method is the weakest link, and the pulse says so. A researcher's
+note on VirusTotal says the domains deliver the trojan through ClickFix lures,
+and the bot-check name fits a fake CAPTCHA. No capture of a lure page was
+found, so the pulse attributes the claim instead of making it.
+
+**Withheld.** The GitHub lookalike's current address, a rented server whose
+history includes bank lookalikes from earlier in the year and
+anonymization-network listings, so it may serve others too. The server both
+domains first used, left in May and home to parked sites the year before. Two
+library files from the download folder, named as standard .NET components.
+The installer scripts' hashes, which antivirus barely detects and nobody here
+read; the URLs that served them are published instead. Go-based coin miners
+that also contact the GitHub lookalike, one of them pushed through the Amadey
+loader: another family, for another day. And the researcher's count of
+infected machines, which came from the operator's own database; nothing here
+read the operator's files.
+
+The US control server went in over an objection from the export tooling. It
+has no passive DNS history at all, so whether it is shared cannot be
+established. It is published on the strength of a build's own configuration,
+which names it.
